@@ -1,0 +1,211 @@
+// Screen and controls only: every game rule lives in core/ (C++).
+const KEY = 'isla-brisa-v2', T = 32, VW = 15, VH = 10;
+const GROUPS = [['Tranqui', '#3f9d5a'], ['Chispa', '#e8b51e'], ['Líder', '#d9483f'], ['Soñador', '#3b72c4']];
+const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigos', 'pareja'];
+const ITEMS = [ // [name, level, tile, kind, width, height, colour]
+  ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
+  ['Árbol', 1, null, 0, 1, 1], ['Banca', 1, null, 1, 1, 1], ['Casa', 1, null, 2, 3, 2, '#d9644a'],
+  ['Tienda', 1, null, 3, 3, 2, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 2], ['Café', 3, null, 5, 3, 2, '#9b6a45'],
+  ['Taller', 3, null, 6, 3, 2, '#7a67b8']];
+const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',
+  'No se puede construir sobre agua.', 'Alguna puerta o personaje quedaría aislado.', 'Nada que deshacer.'];
+const FOODS = ['Arroz', 'Sopa', 'Pan', 'Fruta', 'Pizza', 'Ensalada', 'Helado', 'Pescado', 'Pollo', 'Pasta', 'Queso', 'Torta'];
+const $ = id => document.getElementById(id);
+let api, state, mode = 'mirar', item = 1, cam = { x: 2, y: 2 }, inside = -1, selected = -1, log = [], drag = null;
+
+const bytes = () => new Uint8Array(api.memory.buffer, api.isla_buffer(), 65536);
+function write(text) {
+  const data = new TextEncoder().encode(text).slice(0, 65000);
+  bytes().set(data); bytes()[data.length] = 0;
+}
+function read(pointer) {
+  const all = new Uint8Array(api.memory.buffer, pointer);
+  return new TextDecoder().decode(all.subarray(0, all.indexOf(0)));
+}
+const say = text => { $('msg').textContent = text; };
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), data: read(api.isla_save()) })); } catch (e) {}
+}
+
+function newsText([type, a, b]) {
+  const n = i => state.people[i] ? state.people[i].name : '';
+  return [`${n(a)} y ${n(b)} se conocieron`, `${n(a)} y ${n(b)} ya son mejores amigos`, `${n(a)} y ${n(b)} pelearon`,
+    `${n(a)} y ${n(b)} se amistaron`, `${n(a)} quiere declararse a ${n(b)}`, `${n(b)} no correspondió a ${n(a)}`,
+    `${n(a)} y ${n(b)} son pareja`, `${n(a)} y ${n(b)} están en crisis`, `${n(a)} y ${n(b)} terminaron`,
+    `${n(a)} tiene una preocupación`][type];
+}
+function refresh() {
+  state = JSON.parse(read(api.isla_state()));
+  state.news.forEach(e => log.unshift(newsText(e)));
+  log = log.slice(0, 6);
+  $('news').textContent = log.join(' · ');
+  draw(); hud(); panel();
+}
+function hud() {
+  const need = [200, 600][state.level - 1];
+  $('hud').textContent = `Nivel ${state.level} · ${state.xp} exp${need ? ' / ' + need : ''} · Día ${1 + Math.floor(state.hour / 24)}, ${state.hour % 24}:00`;
+}
+
+const canvas = $('c'), ctx = canvas.getContext('2d');
+const rect = (x, y, w, h, colour) => { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); };
+function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(text, x, y); }
+function person(x, y, p) {
+  rect(x + 11, y + 17, 10, 11, GROUPS[p.group][1]); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
+  rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, '#4a3027'); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
+  label(p.name.slice(0, 10), x + 16, y - 1, '#17323f');
+  if (p.worried) { rect(x + 24, y + 4, 8, 13, '#fff'); label('!', x + 28, y + 15, '#d9483f'); }
+}
+function building([, kind, ox, oy]) {
+  const it = ITEMS.find(i => i[3] === kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
+  if (kind === 0) { rect(x + 13, y + 18, 6, 12, '#7a4f2c'); rect(x + 4, y + 3, 24, 19, '#2f7d46'); }
+  else if (kind === 1) { rect(x + 3, y + 13, 26, 7, '#a56b3f'); rect(x + 5, y + 20, 3, 9, '#5b3a22'); rect(x + 24, y + 20, 3, 9, '#5b3a22'); }
+  else if (kind === 4) { rect(x + 4, y + 24, 56, 34, '#b9c3c9'); rect(x + 10, y + 30, 44, 22, '#5bc0de'); rect(x + 28, y + 10, 8, 32, '#dfe6ea'); }
+  else {
+    rect(x + 4, y + 24, 88, 40, '#f3e3c3'); rect(x, y, 96, 28, it[6]); rect(x + 38, y + 36, 20, 28, '#6b4128');
+    rect(x + 10, y + 36, 18, 14, '#9fd8f0'); rect(x + 68, y + 36, 18, 14, '#9fd8f0'); label(it[0], x + 48, y + 18, '#fff');
+  }
+}
+function draw() {
+  const house = state.objects.find(o => o[0] === inside);
+  if (!house) inside = -1;
+  if (house) {
+    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da'); rect(208, 288, 64, 32, '#6b4128');
+    rect(40, 80, 110, 50, ITEMS.find(i => i[3] === house[1])[6]); rect(320, 90, 110, 44, '#a56b3f');
+    label(ITEMS.find(i => i[3] === house[1])[0] + ' por dentro', 240, 36, '#17323f');
+    label('Toca la puerta para salir', 240, 276, '#17323f');
+    state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 170, p));
+    return;
+  }
+  cam.x = Math.max(0, Math.min(cam.x, state.w - VW)); cam.y = Math.max(0, Math.min(cam.y, state.h - VH));
+  for (let j = 0; j < VH; j++) for (let i = 0; i < VW; i++) {
+    const tile = +state.tiles[(cam.y + j) * state.w + cam.x + i];
+    rect(i * T, j * T, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
+    if (tile === 0) rect(i * T + 7, j * T + 10, 3, 5, '#5fa847');
+    if (tile === 2) rect(i * T + 6, j * T + 12, 12, 2, '#9fd4f2');
+  }
+  state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
+    .concat(state.people.filter(p => p.inside < 0).map(p => ({ y: p.y + 1, paint: () => person((p.x - cam.x) * T, (p.y - cam.y) * T, p) })))
+    .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
+}
+
+function button(parent, text, action, on, off) {
+  const b = document.createElement('button');
+  b.textContent = text; b.disabled = !!off; if (on) b.className = 'on';
+  b.onclick = () => { action(); save(); refresh(); };
+  parent.append(b);
+}
+let shown = '';
+// Rebuilt only when what it shows changes, so taps are not lost.
+function panel() {
+  const p = state.people[selected];
+  const key = JSON.stringify([mode, item, selected, state.level, p && [p.worried, p.hunger >> 3, p.happiness >> 3], state.pairs, state.people.map(x => x.name)]);
+  if (key === shown) return;
+  shown = key;
+  for (const id of ['modes', 'items', 'info', 'choices']) $(id).textContent = '';
+  [['mirar', '👆 Mirar'], ['construir', '🔨 Construir'], ['borrar', '🧽 Borrar']].forEach(([k, t]) =>
+    button($('modes'), t, () => { mode = k; inside = -1; }, mode === k));
+  button($('modes'), '↩ Deshacer', () => say(ERRORS[api.isla_undo()] || 'Deshecho.'));
+  if (mode === 'construir') ITEMS.forEach((it, i) =>
+    button($('items'), (it[1] > state.level ? '🔒 ' : '') + it[0], () => { item = i; }, item === i, it[1] > state.level));
+  if (p) {
+    const bonds = state.pairs.filter(x => x.a === selected || x.b === selected)
+      .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
+    $('info').textContent = `${p.name} · ${GROUPS[p.group][0]} · hambre ${p.hunger} · ánimo ${p.happiness}. ${bonds.join(' · ')}`;
+    if (p.worried) button($('choices'), 'Escuchar su preocupación', () => api.isla_worry(selected));
+    FOODS.forEach((food, i) => button($('choices'), food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
+  }
+  state.pairs.forEach(x => {
+    const a = state.people[x.a].name, b = state.people[x.b].name;
+    if (x.fight) button($('choices'), `🤝 Amistar a ${a} y ${b}`, () => api.isla_reconcile(x.a, x.b));
+    if (x.confess >= 0) {
+      const from = x.confess, to = from === x.a ? x.b : x.a;
+      button($('choices'), `💌 Animar a ${state.people[from].name}`, () => api.isla_confession(from, to, 1));
+      button($('choices'), `Que ${state.people[from].name} espere`, () => api.isla_confession(from, to, 0));
+    }
+    if (x.breakup) {
+      button($('choices'), `Ayudar a ${a} y ${b}`, () => api.isla_breakup(x.a, x.b, 1));
+      button($('choices'), `Dejar que terminen`, () => api.isla_breakup(x.a, x.b, 0));
+    }
+  });
+}
+
+function tap(tx, ty) {
+  if (inside >= 0) { if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1; return refresh(); }
+  const x = tx + cam.x, y = ty + cam.y, it = ITEMS[item];
+  if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x, y, it[3]) : api.isla_paint(x, y, it[2])]);
+  else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
+  else {
+    const who = state.people.findIndex(p => p.inside < 0 && p.x === x && (p.y === y || p.y === y + 1));
+    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
+    selected = who;
+    if (who < 0 && house) inside = house[0];
+  }
+  save(); refresh();
+}
+const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * 480 / r.width, y: (e.clientY - r.top) * 320 / r.height }; };
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drag = { ...point(e), cx: cam.x, cy: cam.y, moved: false }; };
+canvas.onpointermove = e => {
+  if (!drag || mode !== 'mirar' || inside >= 0) return;
+  const p = point(e);
+  if (Math.hypot(p.x - drag.x, p.y - drag.y) > 14) drag.moved = true;
+  if (drag.moved) { cam.x = drag.cx - Math.round((p.x - drag.x) / T); cam.y = drag.cy - Math.round((p.y - drag.y) / T); draw(); }
+};
+canvas.onpointerup = e => { if (drag && !drag.moved) { const p = point(e); tap(Math.floor(p.x / T), Math.floor(p.y / T)); } drag = null; };
+canvas.onpointercancel = () => { drag = null; };
+
+function creator() {
+  $('create').hidden = false;
+  const sliders = [['energy', 'Movimiento'], ['talk', 'Habla'], ['expression', 'Expresión'], ['decision', 'Decisión']];
+  for (let i = 0; i < 3; i++) {
+    const box = document.createElement('fieldset');
+    box.innerHTML = `<legend>Personaje ${i + 1}</legend><input id="name${i}" maxlength="12" placeholder="Nombre">` +
+      sliders.map(([k, t]) => `<label>${t}<input type="range" id="${k}${i}" min="1" max="8" value="${2 + (i * 3 + k.length) % 6}"></label>`).join('') +
+      `<label>Género<select id="gender${i}"><option value="0">Femenino</option><option value="1">Masculino</option><option value="2">No binario</option></select></label>` +
+      `<div>Romance con: <label><input type="checkbox" id="f${i}">mujeres</label> <label><input type="checkbox" id="m${i}">hombres</label> <label><input type="checkbox" id="n${i}">no binarios</label></div>`;
+    $('cards').append(box);
+  }
+  $('start').onclick = () => {
+    api.isla_new(Date.now() >>> 0);
+    for (let i = 0; i < 3; i++) {
+      const v = k => +$(k + i).value;
+      write($('name' + i).value.trim() || `Vecino ${i + 1}`);
+      api.isla_add(v('energy'), v('talk'), v('expression'), v('decision'), v('gender'),
+        $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2));
+    }
+    play(); save();
+  };
+}
+function play() {
+  $('create').hidden = true; $('game').hidden = false;
+  refresh();
+  let ticks = 0;
+  setInterval(() => { api.isla_tick(); refresh(); if (++ticks % 10 === 0) save(); }, 700);
+}
+$('reset').onclick = () => {
+  if ($('reset').dataset.sure) { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); }
+  $('reset').dataset.sure = 1; $('reset').textContent = 'Toca otra vez para borrar la isla';
+};
+
+async function boot() {
+  const binary = Uint8Array.from(atob(WASM_BASE64), ch => ch.charCodeAt(0));
+  // The C++ runtime may ask for WASI functions; the game needs none of them.
+  const module = await WebAssembly.compile(binary);
+  const imports = {};
+  for (const i of WebAssembly.Module.imports(module)) (imports[i.module] ||= {})[i.name] = () => 0;
+  api = (await WebAssembly.instantiate(module, imports)).exports;
+  if (api._initialize) api._initialize();
+  api.isla_new(1);
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  if (stored) {
+    write(stored.data);
+    if (api.isla_load()) {
+      const hours = Math.floor((Date.now() - stored.at) / 3600000);
+      if (hours > 0) { api.isla_catch_up(hours); say('Mientras no estabas pasaron cosas. Mira las noticias.'); }
+      return play();
+    }
+    say('No se pudo leer la partida guardada.');
+  }
+  creator();
+}
+boot().catch(error => say('No se pudo iniciar el juego: ' + error.message));

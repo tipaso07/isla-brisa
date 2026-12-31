@@ -1,0 +1,103 @@
+// C interface between the C++ core and web/app.js.
+#include <string>
+
+#include "isla/game.hpp"
+
+using namespace isla;
+
+#define API(name) extern "C" __attribute__((export_name(#name)))
+
+namespace {
+
+Game* game = nullptr;
+char buffer[1 << 16]; // shared text buffer, both directions
+
+const char* reply(const std::string& text) {
+    const std::size_t n = text.copy(buffer, sizeof(buffer) - 1);
+    buffer[n] = 0;
+    return buffer;
+}
+
+void quote(std::string& out, const std::string& s) {
+    out += '"';
+    for (const char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (static_cast<unsigned char>(c) >= 32) out += c;
+    }
+    out += '"';
+}
+
+std::string num(long long v) { return std::to_string(v); }
+
+} // namespace
+
+API(isla_buffer) char* isla_buffer() { return buffer; }
+API(isla_new) void isla_new(unsigned seed) {
+    delete game;
+    game = new Game(seed);
+}
+// The name is read from the buffer.
+API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo) {
+    return game->addCharacter({buffer, {energy, talk, expression, decision},
+                               static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo)});
+}
+API(isla_tick) void isla_tick() { game->tick(); }
+API(isla_catch_up) void isla_catch_up(int hours) { game->catchUp(hours); }
+API(isla_paint) int isla_paint(int x, int y, int tile) {
+    return static_cast<int>(game->paint({x, y}, static_cast<Tile>(tile)));
+}
+API(isla_place) int isla_place(int x, int y, int kind) {
+    return static_cast<int>(game->place({x, y}, static_cast<Kind>(kind)));
+}
+API(isla_erase) int isla_erase(int x, int y) { return static_cast<int>(game->erase({x, y})); }
+API(isla_undo) int isla_undo() { return static_cast<int>(game->undo()); }
+API(isla_feed) int isla_feed(int id, int food) { return game->feed(id, food); }
+API(isla_worry) int isla_worry(int id) { return game->solveWorry(id); }
+API(isla_reconcile) int isla_reconcile(int a, int b) { return game->reconcile(a, b); }
+API(isla_confession) int isla_confession(int a, int b, int yes) { return game->answerConfession(a, b, yes); }
+API(isla_breakup) int isla_breakup(int a, int b, int keep) { return game->answerBreakup(a, b, keep); }
+API(isla_save) const char* isla_save() { return reply(game->save()); }
+// The save text is read from the buffer.
+API(isla_load) int isla_load() { return game->load(buffer); }
+
+API(isla_state) const char* isla_state() {
+    const Map& m = game->map();
+    const Town& t = game->town();
+    std::string s = "{\"level\":" + num(m.level()) + ",\"xp\":" + num(m.xp()) + ",\"w\":" + num(m.width()) +
+                    ",\"h\":" + num(m.height()) + ",\"hour\":" + num(t.hour()) + ",\"tiles\":\"";
+    for (int y = 0; y < m.height(); ++y)
+        for (int x = 0; x < m.width(); ++x) s += static_cast<char>('0' + static_cast<int>(m.tile({x, y})));
+    s += "\",\"objects\":[";
+    for (const Object& o : m.objects()) {
+        if (s.back() != '[') s += ',';
+        s += "[" + num(o.id) + "," + num(static_cast<int>(o.kind)) + "," + num(o.pos.x) + "," + num(o.pos.y) + "]";
+    }
+    s += "],\"people\":[";
+    for (int i = 0; i < t.size(); ++i) {
+        const Character& c = t.character(i);
+        const Actor& a = game->actor(i);
+        if (i) s += ',';
+        s += "{\"name\":";
+        quote(s, c.profile.name);
+        s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
+             ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
+             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + "}";
+    }
+    s += "],\"pairs\":[";
+    for (int i = 0; i < t.size(); ++i) {
+        for (int j = i + 1; j < t.size(); ++j) {
+            if (s.back() != '[') s += ',';
+            const int confess = t.confessionPending(i, j) ? i : t.confessionPending(j, i) ? j : -1;
+            s += "{\"a\":" + num(i) + ",\"b\":" + num(j) + ",\"bond\":" + num(static_cast<int>(t.bond(i, j))) +
+                 ",\"fight\":" + num(t.fighting(i, j)) + ",\"confess\":" + num(confess) +
+                 ",\"breakup\":" + num(t.breakupPending(i, j)) + "}";
+        }
+    }
+    s += "],\"news\":[";
+    for (const Event& e : game->takeNews()) {
+        if (s.back() != '[') s += ',';
+        s += "[" + num(static_cast<int>(e.type)) + "," + num(e.a) + "," + num(e.b) + "]";
+    }
+    s += "]}";
+    return reply(s);
+}
