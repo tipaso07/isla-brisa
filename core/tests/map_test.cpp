@@ -17,7 +17,7 @@ static int failures = 0;
 static void levels() {
     Map m;
     CHECK(m.level() == 1 && m.width() == 20 && m.height() == 15);
-    CHECK(m.place({1, 1}, Kind::Shop) == Result::Locked);
+    CHECK(m.place({1, 1}, Kind::Cafe) == Result::Locked);
     CHECK(m.paint({1, 1}, Tile::Sand) == Result::Locked);
     m.addXp(-5);
     CHECK(m.xp() == 0);

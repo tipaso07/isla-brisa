@@ -290,3 +290,83 @@ std::vector<Event> Town::takeNews() {
 }
 
 } // namespace isla
+
+namespace isla {
+
+void Town::save(Writer& out) const {
+    out.put(static_cast<long long>(rng_));
+    out.put(hour_);
+    out.put(xp_);
+    out.put(size());
+    for (const Character& c : people_) {
+        const Profile& p = c.profile;
+        out.text(p.name);
+        for (const int v : {p.personality.energy, p.personality.talk, p.personality.expression,
+                            p.personality.decision, static_cast<int>(p.gender),
+                            static_cast<int>(p.openTo), c.hunger, c.happiness,
+                            static_cast<int>(c.worried), c.mealsToday}) {
+            out.put(v);
+        }
+        for (const int v : c.taste) out.put(v);
+    }
+    for (int a = 0; a < size(); ++a) {
+        for (int b = 0; b < size(); ++b) {
+            out.put(link(a, b).friendship);
+            out.put(link(a, b).romance);
+            out.put(link(a, b).confessing);
+            if (b <= a) continue;
+            const Pair& p = pair(a, b);
+            for (const int v : {int(p.met), int(p.fighting), int(p.couple), int(p.breakup),
+                                int(p.paidBest), int(p.paidCouple), p.chatsToday}) {
+                out.put(v);
+            }
+        }
+    }
+}
+
+bool Town::load(Reader& in) {
+    rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
+    hour_ = in.get(0, 100000000);
+    xp_ = in.get(0, 1000000);
+    const int count = in.get(0, kMaxCharacters);
+    people_.clear();
+    links_ = {};
+    pairs_ = {};
+    news_.clear();
+    for (int i = 0; i < count && in.ok(); ++i) {
+        Character c;
+        Profile& p = c.profile;
+        p.name = in.text();
+        p.personality.energy = in.get(1, 8);
+        p.personality.talk = in.get(1, 8);
+        p.personality.expression = in.get(1, 8);
+        p.personality.decision = in.get(1, 8);
+        p.gender = static_cast<Gender>(in.get(0, 2));
+        p.openTo = static_cast<std::uint8_t>(in.get(0, 7));
+        c.hunger = in.get(0, 100);
+        c.happiness = in.get(0, 100);
+        c.worried = in.get(0, 1) == 1;
+        c.mealsToday = in.get(0, kMealsPerDay);
+        for (int& v : c.taste) v = in.get(-2, 2);
+        people_.push_back(c);
+    }
+    for (int a = 0; a < size() && in.ok(); ++a) {
+        for (int b = 0; b < size(); ++b) {
+            link(a, b).friendship = in.get(-100, 100);
+            link(a, b).romance = in.get(0, 100);
+            link(a, b).confessing = in.get(0, 1) == 1;
+            if (b <= a) continue;
+            Pair& p = pair(a, b);
+            p.met = in.get(0, 1) == 1;
+            p.fighting = in.get(0, 1) == 1;
+            p.couple = in.get(0, 1) == 1;
+            p.breakup = in.get(0, 1) == 1;
+            p.paidBest = in.get(0, 1) == 1;
+            p.paidCouple = in.get(0, 1) == 1;
+            p.chatsToday = in.get(0, kChatsPerDay);
+        }
+    }
+    return in.ok();
+}
+
+} // namespace isla

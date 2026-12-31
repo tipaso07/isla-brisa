@@ -6,3 +6,4 @@ assets/*
 build/
 node_modules/
 sdkconfig
+web/dist/

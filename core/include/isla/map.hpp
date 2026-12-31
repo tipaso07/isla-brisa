@@ -1,7 +1,10 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
+
+#include "isla/serial.hpp"
 
 namespace isla {
 
@@ -61,6 +64,9 @@ public:
     int level() const;
     int xp() const { return xp_; }
     void addXp(int amount);
+    void resetProgress(); // after laying out the starting island
+    void save(Writer& out) const;
+    bool load(Reader& in);
     int width() const;
     int height() const;
 

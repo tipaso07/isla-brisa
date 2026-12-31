@@ -1,6 +1,6 @@
 # core
 
-Reglas del juego en C++17, sin pantalla ni red. Hoy cubre mapa, construcción, rutas, deshacer, experiencia, niveles, personajes, comida, preocupaciones, amistades, parejas, peleas, noticias y tiempo sin jugar.
+Reglas del juego en C++17, sin pantalla ni red. Cubre mapa, construcción, rutas, deshacer, experiencia, niveles, personajes, comida, preocupaciones, amistades, parejas, peleas, noticias, tiempo sin jugar y guardado.
 
 ```sh
 cmake -S core -B build
@@ -8,8 +8,6 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`Map` y `Town` aún son independientes: quien los use avisa cuando dos personajes están juntos (`chat`) y suma `takeXp()` al mapa.
+`Game` une `Map` y `Town`: mueve a los personajes, los hace conversar, suma la experiencia y guarda o carga la partida como texto. 60 `tick()` son una hora de juego.
 
-Una hora de `Town` equivale a una hora de juego.
-
-Pendiente: unir ambos, guardado y compilación a WebAssembly y ESP-IDF.
+Pendiente: compilación con ESP-IDF.

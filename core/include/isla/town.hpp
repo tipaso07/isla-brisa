@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "isla/serial.hpp"
+
 namespace isla {
 
 constexpr int kMaxCharacters = 12;
@@ -89,6 +91,9 @@ public:
     int hour() const { return hour_; }
     int takeXp(); // XP earned since the last call
     std::vector<Event> takeNews();
+
+    void save(Writer& out) const;
+    bool load(Reader& in);
 
 private:
     struct Link {

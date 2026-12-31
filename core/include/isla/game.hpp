@@ -1,0 +1,66 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "isla/map.hpp"
+#include "isla/town.hpp"
+
+namespace isla {
+
+constexpr int kTicksPerHour = 60; // one tick is one walking step
+constexpr int kRoomCapacity = 3;
+
+// Joins the map and the town: characters walk, meet and use buildings.
+class Game {
+public:
+    explicit Game(std::uint32_t seed = 1); // lays out the starting island
+
+    int addCharacter(const Profile& profile);
+    void tick();
+    void catchUp(int hours);
+
+    const Map& map() const { return map_; }
+    const Town& town() const { return town_; }
+    const Actor& actor(int id) const { return walkers_.at(id).actor; }
+    std::vector<Event> takeNews() { return town_.takeNews(); }
+
+    Result paint(Point p, Tile tile);
+    Result place(Point p, Kind kind);
+    Result erase(Point p);
+    Result undo();
+
+    bool feed(int id, int food);
+    bool solveWorry(int id);
+    bool reconcile(int a, int b);
+    bool answerConfession(int a, int b, bool encourage);
+    bool answerBreakup(int a, int b, bool saveCouple);
+
+    std::string save() const;
+    bool load(const std::string& data); // leaves the game untouched on failure
+
+private:
+    struct Walker {
+        Actor actor;
+        std::vector<Point> path;
+        int goal = kNoObject;
+        int wait = 0;
+    };
+
+    std::vector<Actor> actors() const;
+    const Object* object(int id) const;
+    void move(int id);
+    void decide(int id);
+    void forgetRoutes();
+    Result after(Result result);
+    bool after(bool done);
+    void collectXp() { map_.addXp(town_.takeXp()); }
+    int random(int n);
+
+    Map map_;
+    Town town_;
+    std::vector<Walker> walkers_;
+    std::uint32_t rng_;
+    int ticks_ = 0;
+};
+
+} // namespace isla

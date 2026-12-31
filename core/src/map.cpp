@@ -9,7 +9,7 @@ constexpr KindInfo kKinds[] = {
     {1, 1, false, 1}, // Tree
     {1, 1, false, 1}, // Bench
     {3, 2, true, 1},  // House
-    {3, 2, true, 2},  // Shop
+    {3, 2, true, 1},  // Shop
     {2, 2, false, 2}, // Fountain
     {3, 2, true, 3},  // Cafe
     {3, 2, true, 3},  // Workshop
@@ -216,6 +216,48 @@ Result Map::undo(const std::vector<Actor>& actors) {
     }
     history_.pop_back();
     return Result::Ok;
+}
+
+} // namespace isla
+
+namespace isla {
+
+void Map::resetProgress() {
+    xp_ = 0;
+    history_.clear();
+}
+
+void Map::save(Writer& out) const {
+    out.put(xp_);
+    out.put(nextId_);
+    for (const Tile t : tiles_) out.put(static_cast<int>(t));
+    for (const bool b : built_) out.put(b);
+    out.put(static_cast<long long>(objects_.size()));
+    for (const Object& o : objects_) {
+        out.put(o.id);
+        out.put(static_cast<int>(o.kind));
+        out.put(o.pos.x);
+        out.put(o.pos.y);
+    }
+}
+
+bool Map::load(Reader& in) {
+    xp_ = in.get(0, 1000000);
+    nextId_ = in.get(0, 1000000);
+    for (Tile& t : tiles_) t = static_cast<Tile>(in.get(0, 3));
+    for (bool& b : built_) b = in.get(0, 1) == 1;
+    objects_.clear();
+    history_.clear();
+    const int count = in.get(0, kMaxWidth * kMaxHeight);
+    for (int i = 0; i < count && in.ok(); ++i) {
+        Object o;
+        o.id = in.get(0, 1000000);
+        o.kind = static_cast<Kind>(in.get(0, 6));
+        o.pos.x = in.get(0, kMaxWidth - 1);
+        o.pos.y = in.get(0, kMaxHeight - 1);
+        objects_.push_back(o);
+    }
+    return in.ok();
 }
 
 } // namespace isla
