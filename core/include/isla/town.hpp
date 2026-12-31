@@ -13,13 +13,15 @@ constexpr int kFoodCount = 12;
 constexpr int kChatsPerDay = 3;   // per pair
 constexpr int kMealsPerDay = 3;   // per character
 constexpr int kMaxOfflineHours = 72;
+constexpr int kMaxRecipes = 8;    // dishes invented by the player
+constexpr int kTripXp = 10;
 
 enum class Group : std::uint8_t { Calm, Spark, Leader, Dreamer }; // Tranqui, Chispa, Líder, Soñador
 enum class Gender : std::uint8_t { Female, Male, NonBinary };
 enum class Bond : std::uint8_t { Strangers, Enemies, Acquaintances, Friends, BestFriends, Couple };
 enum class Want : std::uint8_t { Wander, Eat, Company, Rest };
 enum class EventType : std::uint8_t {
-    Met, BestFriends, Fight, MadeUp, Confession, Rejected, Couple, BreakupRisk, Breakup, Worry
+    Met, BestFriends, Fight, MadeUp, Confession, Rejected, Couple, BreakupRisk, Breakup, Worry, Departed, Returned
 };
 
 constexpr std::uint8_t bit(Gender g) { return static_cast<std::uint8_t>(1u << static_cast<int>(g)); }
@@ -47,7 +49,16 @@ struct Character {
     int happiness = 60; // 0 .. 100
     bool worried = false;
     int mealsToday = 0;
+    int away = 0;           // hours left on a trip; 0 means on the island
+    bool travelled = false; // one trip per day
     std::array<int, kFoodCount> taste{}; // -2 hates .. 2 loves
+};
+
+// A new dish mixes two base foods.
+struct Recipe {
+    std::string name;
+    int first;
+    int second;
 };
 
 struct Event {
@@ -78,6 +89,11 @@ public:
     bool feed(int id, int food);
     bool solveWorry(int id);
     bool reconcile(int a, int b);
+    bool travel(int id);
+
+    // Returns the food id (kFoodCount and up), or -1. Names are 1..20 bytes.
+    int invent(const std::string& name, int first, int second);
+    const std::vector<Recipe>& recipes() const { return recipes_; }
 
     // Big moments wait for the player.
     bool confessionPending(int a, int b) const;
@@ -126,6 +142,7 @@ private:
     std::array<Link, kMaxCharacters * kMaxCharacters> links_{};
     std::array<Pair, kMaxCharacters * kMaxCharacters> pairs_{};
     std::vector<Event> news_;
+    std::vector<Recipe> recipes_;
     std::uint32_t rng_;
     int hour_ = 0;
     int xp_ = 0;

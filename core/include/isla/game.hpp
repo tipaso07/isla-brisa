@@ -32,6 +32,8 @@ public:
     bool feed(int id, int food);
     bool solveWorry(int id);
     bool reconcile(int a, int b);
+    bool travel(int id);
+    int invent(const std::string& name, int first, int second) { return town_.invent(name, first, second); }
     bool answerConfession(int a, int b, bool encourage);
     bool answerBreakup(int a, int b, bool saveCouple);
 

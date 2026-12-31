@@ -1,6 +1,6 @@
 # core
 
-Reglas del juego en C++17, sin pantalla ni red. Cubre mapa, construcción, rutas, deshacer, experiencia, niveles, personajes, comida, preocupaciones, amistades, parejas, peleas, noticias, tiempo sin jugar y guardado.
+Reglas del juego en C++17, sin pantalla ni red. Cubre mapa, construcción, rutas, deshacer, experiencia, niveles, personajes, comida, preocupaciones, amistades, parejas, peleas, noticias, viajes, platos nuevos, códigos de personajes, tiempo sin jugar y guardado.
 
 ```sh
 cmake -S core -B build

@@ -110,7 +110,7 @@ void Town::checkMilestones(int a, int b) {
 }
 
 bool Town::chat(int a, int b) {
-    if (!valid(a, b)) return false;
+    if (!valid(a, b) || people_[a].away || people_[b].away) return false;
     Pair& p = pair(a, b);
     if (p.fighting || p.chatsToday >= kChatsPerDay) return false;
     ++p.chatsToday;
@@ -153,18 +153,26 @@ bool Town::chat(int a, int b) {
 }
 
 bool Town::feed(int id, int food) {
-    if (!valid(id) || food < 0 || food >= kFoodCount) return false;
+    const int foods = kFoodCount + static_cast<int>(recipes_.size());
+    if (!valid(id) || food < 0 || food >= foods) return false;
     Character& c = people_[id];
-    if (c.mealsToday >= kMealsPerDay) return false;
+    if (c.away || c.mealsToday >= kMealsPerDay) return false;
     ++c.mealsToday;
+    int taste = 0;
+    if (food < kFoodCount) {
+        taste = c.taste[food];
+    } else {
+        const Recipe& r = recipes_[food - kFoodCount];
+        taste = clamp(c.taste[r.first] + c.taste[r.second], -2, 2);
+    }
     c.hunger = clamp(c.hunger - 35, 0, 100);
-    c.happiness = clamp(c.happiness + 8 * c.taste[food], 0, 100);
+    c.happiness = clamp(c.happiness + 8 * taste, 0, 100);
     xp_ += kMealXp;
     return true;
 }
 
 bool Town::solveWorry(int id) {
-    if (!valid(id) || !people_[id].worried) return false;
+    if (!valid(id) || !people_[id].worried || people_[id].away) return false;
     people_[id].worried = false;
     people_[id].happiness = clamp(people_[id].happiness + 15, 0, 100);
     xp_ += kWorryXp;
@@ -178,6 +186,24 @@ bool Town::reconcile(int a, int b) {
     link(b, a).friendship = clamp(link(b, a).friendship + 8, -100, 100);
     news(EventType::MadeUp, a, b);
     return true;
+}
+
+bool Town::travel(int id) {
+    if (!valid(id) || people_[id].away || people_[id].travelled) return false;
+    Character& c = people_[id];
+    c.travelled = true;
+    c.away = 4 + random(5);
+    news(EventType::Departed, id);
+    return true;
+}
+
+int Town::invent(const std::string& name, int first, int second) {
+    if (static_cast<int>(recipes_.size()) >= kMaxRecipes || name.empty() || name.size() > 20 ||
+        first < 0 || first >= kFoodCount || second < 0 || second >= kFoodCount || first == second) {
+        return -1;
+    }
+    recipes_.push_back({name, first, second});
+    return kFoodCount + static_cast<int>(recipes_.size()) - 1;
 }
 
 bool Town::confessionPending(int a, int b) const { return valid(a, b) && link(a, b).confessing; }
@@ -236,13 +262,25 @@ void Town::passHour() {
     const bool newDay = hour_ % 24 == 0;
     for (int i = 0; i < size(); ++i) {
         Character& c = people_[i];
+        if (newDay) {
+            c.mealsToday = 0;
+            c.travelled = false;
+        }
+        if (c.away) { // fed and carefree while travelling
+            if (--c.away == 0) {
+                c.happiness = clamp(c.happiness + 15, 0, 100);
+                c.hunger = 20;
+                xp_ += kTripXp;
+                news(EventType::Returned, i);
+            }
+            continue;
+        }
         c.hunger = clamp(c.hunger + 4, 0, 100);
         if (c.hunger >= 80) c.happiness = clamp(c.happiness - 1, 0, 100);
         if (!c.worried && random(100) < 3) {
             c.worried = true;
             news(EventType::Worry, i);
         }
-        if (newDay) c.mealsToday = 0;
     }
     if (!newDay) return;
     for (int a = 0; a < size(); ++a) {
@@ -267,14 +305,18 @@ void Town::catchUp(int hours) {
             chat(a, (a + 1 + random(size() - 1)) % size());
         }
     }
-    // Chats while away earn nothing; milestones still count.
+    // Chats while away earn nothing; milestones and finished trips still count.
     int milestones = 0;
+    int trips = 0;
     for (const Event& e : news_) {
         if (e.type == EventType::BestFriends && e.hour > hour_ - clamp(hours, 0, kMaxOfflineHours)) {
             ++milestones;
         }
+        if (e.type == EventType::Returned && e.hour > hour_ - clamp(hours, 0, kMaxOfflineHours)) {
+            ++trips;
+        }
     }
-    xp_ = xpBefore + milestones * kMilestoneXp;
+    xp_ = xpBefore + milestones * kMilestoneXp + trips * kTripXp;
 }
 
 int Town::takeXp() {
@@ -304,10 +346,17 @@ void Town::save(Writer& out) const {
         for (const int v : {p.personality.energy, p.personality.talk, p.personality.expression,
                             p.personality.decision, static_cast<int>(p.gender),
                             static_cast<int>(p.openTo), c.hunger, c.happiness,
-                            static_cast<int>(c.worried), c.mealsToday}) {
+                            static_cast<int>(c.worried), c.mealsToday, c.away,
+                            static_cast<int>(c.travelled)}) {
             out.put(v);
         }
         for (const int v : c.taste) out.put(v);
+    }
+    out.put(static_cast<long long>(recipes_.size()));
+    for (const Recipe& r : recipes_) {
+        out.text(r.name);
+        out.put(r.first);
+        out.put(r.second);
     }
     for (int a = 0; a < size(); ++a) {
         for (int b = 0; b < size(); ++b) {
@@ -347,8 +396,19 @@ bool Town::load(Reader& in) {
         c.happiness = in.get(0, 100);
         c.worried = in.get(0, 1) == 1;
         c.mealsToday = in.get(0, kMealsPerDay);
+        c.away = in.get(0, 8);
+        c.travelled = in.get(0, 1) == 1;
         for (int& v : c.taste) v = in.get(-2, 2);
         people_.push_back(c);
+    }
+    recipes_.clear();
+    const int dishes = in.get(0, kMaxRecipes);
+    for (int i = 0; i < dishes && in.ok(); ++i) {
+        Recipe r;
+        r.name = in.text();
+        r.first = in.get(0, kFoodCount - 1);
+        r.second = in.get(0, kFoodCount - 1);
+        recipes_.push_back(r);
     }
     for (int a = 0; a < size() && in.ok(); ++a) {
         for (int b = 0; b < size(); ++b) {

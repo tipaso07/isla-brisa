@@ -67,6 +67,7 @@ void Game::decide(int id) {
 
 void Game::move(int id) {
     Walker& w = walkers_[id];
+    if (town_.character(id).away) return;
     if (w.actor.inside != kNoObject) {
         if (--w.wait <= 0) {
             if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
@@ -84,7 +85,7 @@ void Game::move(int id) {
                 w.actor.inside = o->id;
                 w.wait = 12 + random(15);
                 if (o->kind == Kind::Shop && town_.character(id).hunger >= 40) {
-                    town_.feed(id, random(kFoodCount));
+                    town_.feed(id, random(kFoodCount + static_cast<int>(town_.recipes().size())));
                 }
                 return;
             }
@@ -154,12 +155,21 @@ Result Game::undo() { return after(map_.undo(actors())); }
 bool Game::feed(int id, int food) { return after(town_.feed(id, food)); }
 bool Game::solveWorry(int id) { return after(town_.solveWorry(id)); }
 bool Game::reconcile(int a, int b) { return after(town_.reconcile(a, b)); }
+bool Game::travel(int id) {
+    if (!town_.travel(id)) return false;
+    Walker& w = walkers_[id];
+    if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
+    w.actor.inside = kNoObject;
+    w.path.clear();
+    w.goal = kNoObject;
+    return true;
+}
 bool Game::answerConfession(int a, int b, bool yes) { return after(town_.answerConfession(a, b, yes)); }
 bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBreakup(a, b, keep)); }
 
 std::string Game::save() const {
     Writer out;
-    out.put(1); // format version
+    out.put(2); // format version
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -176,7 +186,7 @@ std::string Game::save() const {
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    in.get(1, 1);
+    in.get(2, 2);
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
