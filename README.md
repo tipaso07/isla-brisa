@@ -3,7 +3,7 @@
 Juego original de vida en una isla, para una placa Waveshare ESP32-S3-Touch-LCD-3.5B y para web.
 
 ## Probar el prototipo
-`sh web/build.sh` genera `web/dist/isla.html`, que usa el núcleo en WebAssembly (requiere `pip install ziglang pillow`; los sprites de LimeZu, que no están en el repo, van en `assets/`). Ábrelo en un navegador. Usa gráficos de relleno.
+`python web/build.py` genera `web/dist/isla.html`, que usa el núcleo en WebAssembly (requiere `pip install ziglang pillow`; los sprites de LimeZu, que no están en el repo, van en `assets/`). Ábrelo en un navegador. Usa gráficos de relleno.
 
 `web/index.html` es el primer boceto del mapa, solo en JavaScript.
 
