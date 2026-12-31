@@ -91,8 +91,8 @@ function place(x,y){
  }
  if(!connected(list,g))return say('No se puede: alguna puerta o vecino quedaría aislado.');
  snapshot();S.g=g;S.obj=list;S.npc.forEach(n=>n.path=[]);
- const isNew=cells.some(([a,b])=>!S.built[a+','+b]);
- cells.forEach(([a,b])=>S.built[a+','+b]=1);
+ const isNew=cells.every(([a,b])=>!S.built[a+','+b]);
+ if(it.w)cells.forEach(([a,b])=>S.built[a+','+b]=1);
  if(it.w&&isNew)gain(20,'construcción nueva');else say('Listo.');
  save();
 }
