@@ -9,7 +9,7 @@ Abre `web/index.html` en un navegador. Usa gráficos de relleno.
 | Carpeta | Contenido | Estado |
 |---|---|---|
 | `web/` | Prototipo del mapa (JavaScript) | Jugable |
-| `core/` | Reglas del juego en C++ | Mapa, rutas y niveles |
+| `core/` | Reglas del juego en C++ | Mapa, niveles, personajes y relaciones |
 | `firmware/` | Pantalla y controles en la placa | Pendiente |
 | `cloud/` | Códigos y guardado (Cloudflare) | Pendiente |
 | `assets/` | Sprites locales, no se suben | Pendiente |
