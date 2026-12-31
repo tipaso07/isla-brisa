@@ -9,6 +9,7 @@
 namespace isla {
 
 constexpr int kMaxCharacters = 12;
+constexpr int kLooks = 20;        // ready-made appearances
 constexpr int kFoodCount = 12;
 constexpr int kChatsPerDay = 3;   // per pair
 constexpr int kMealsPerDay = 3;   // per character
@@ -41,6 +42,7 @@ struct Profile {
     Personality personality;
     Gender gender = Gender::Female;
     std::uint8_t openTo = 0; // bit() mask; 0 means no romance
+    int look = 0;            // 0 .. kLooks-1
 };
 
 struct Character {

@@ -8,3 +8,4 @@ node_modules/
 sdkconfig
 web/dist/
 resources/
+__pycache__/

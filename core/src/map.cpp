@@ -6,13 +6,13 @@ namespace isla {
 namespace {
 
 constexpr KindInfo kKinds[] = {
-    {1, 1, false, 1}, // Tree
-    {1, 1, false, 1}, // Bench
-    {3, 2, true, 1},  // House
-    {3, 2, true, 1},  // Shop
-    {2, 2, false, 2}, // Fountain
-    {3, 2, true, 3},  // Cafe
-    {3, 2, true, 3},  // Workshop
+    {1, 1, false, 1, 0}, // Tree
+    {1, 1, false, 1, 0}, // Bench
+    {3, 2, true, 1, 1},  // House
+    {5, 3, true, 1, 1},  // Shop
+    {2, 2, false, 2, 0}, // Fountain
+    {6, 3, true, 3, 3},  // Cafe
+    {4, 2, true, 3, 2},  // Workshop
 };
 
 struct Size {
@@ -68,7 +68,7 @@ bool Map::walkable(Point p) const {
 }
 
 Point Map::door(const Object& object) {
-    return {object.pos.x + 1, object.pos.y + info(object.kind).height};
+    return {object.pos.x + info(object.kind).doorX, object.pos.y + info(object.kind).height};
 }
 
 bool Map::findPath(Point from, Point to, std::vector<Point>& out) const {

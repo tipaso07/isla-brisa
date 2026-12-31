@@ -36,7 +36,8 @@ int Town::random(int n) {
 int Town::add(const Profile& profile) {
     const Personality& p = profile.personality;
     if (size() >= kMaxCharacters || profile.name.empty() || !validSlider(p.energy) ||
-        !validSlider(p.talk) || !validSlider(p.expression) || !validSlider(p.decision)) {
+        !validSlider(p.talk) || !validSlider(p.expression) || !validSlider(p.decision) || profile.look < 0 ||
+        profile.look >= kLooks) {
         return -1;
     }
     Character c;
@@ -347,7 +348,7 @@ void Town::save(Writer& out) const {
                             p.personality.decision, static_cast<int>(p.gender),
                             static_cast<int>(p.openTo), c.hunger, c.happiness,
                             static_cast<int>(c.worried), c.mealsToday, c.away,
-                            static_cast<int>(c.travelled)}) {
+                            static_cast<int>(c.travelled), p.look}) {
             out.put(v);
         }
         for (const int v : c.taste) out.put(v);
@@ -398,6 +399,7 @@ bool Town::load(Reader& in) {
         c.mealsToday = in.get(0, kMealsPerDay);
         c.away = in.get(0, 8);
         c.travelled = in.get(0, 1) == 1;
+        p.look = in.get(0, kLooks - 1);
         for (int& v : c.taste) v = in.get(-2, 2);
         people_.push_back(c);
     }

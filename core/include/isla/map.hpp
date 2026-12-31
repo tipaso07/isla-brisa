@@ -40,6 +40,7 @@ struct KindInfo {
     int height;
     bool hasDoor;
     int level;
+    int doorX; // column of the door, from the left edge
 };
 
 const KindInfo& info(Kind kind);

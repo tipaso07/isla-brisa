@@ -11,7 +11,7 @@ long long checksum(const std::string& s) { // FNV-1a, catches typos
     return h;
 }
 
-const char kPrefix[] = "IB1:";
+const char kPrefix[] = "IB2:";
 
 } // namespace
 
@@ -22,7 +22,7 @@ std::string encodeProfiles(const std::vector<Profile>& profiles) {
         body.text(p.name);
         for (const int v : {p.personality.energy, p.personality.talk, p.personality.expression,
                             p.personality.decision, static_cast<int>(p.gender),
-                            static_cast<int>(p.openTo)}) {
+                            static_cast<int>(p.openTo), p.look}) {
             body.put(v);
         }
     }
@@ -62,6 +62,7 @@ bool decodeProfiles(const std::string& pasted, std::vector<Profile>& out) {
         p.personality.decision = static_cast<int>(in.get(1, 8));
         p.gender = static_cast<Gender>(in.get(0, 2));
         p.openTo = static_cast<std::uint8_t>(in.get(0, 7));
+        p.look = static_cast<int>(in.get(0, kLooks - 1));
         if (p.name.empty()) return false;
         profiles.push_back(p);
     }
