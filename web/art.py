@@ -23,6 +23,58 @@ def terrain(group, i):
     return single('Terrains_and_Fences', f'{group}_{i}')
 
 
+# Rooms are 240x160 pictures: (wall tile, floor tile) in Room_Builder and
+# (theme sheet, pixel box, centre x, bottom y) for each piece of furniture.
+LIVING, BED, KITCHEN, GROCERY = '2_LivingRoom', '4_Bedroom', '12_Kitchen', '16_Grocery_store'
+ROOMS = {
+    2: ((23, 19), (34, 37), [  # house
+        (BED, (55, 107, 108, 152), 120, 118),
+        (LIVING, (112, 64, 144, 108), 26, 58), (LIVING, (34, 76, 62, 107), 64, 56),
+        (LIVING, (167, 8, 185, 39), 98, 54), (BED, (118, 80, 138, 123), 210, 76),
+        (LIVING, (192, 152, 208, 185), 184, 56), (LIVING, (52, 180, 77, 203), 18, 120),
+        (BED, (6, 37, 26, 54), 222, 120)]),
+    3: ((23, 35), (42, 37), [  # shop
+        (GROCERY, (5, 243, 27, 288), 20, 62), (GROCERY, (5, 290, 27, 336), 46, 62),
+        (GROCERY, (27, 130, 54, 168), 88, 58), (GROCERY, (27, 130, 54, 168), 120, 58),
+        (GROCERY, (97, 322, 128, 346), 170, 58), (GROCERY, (5, 243, 27, 288), 220, 62),
+        (GROCERY, (97, 322, 128, 346), 34, 130), (GROCERY, (27, 130, 54, 168), 208, 130)]),
+    5: ((12, 11), (42, 19), [  # café
+        (KITCHEN, (144, 375, 160, 409), 18, 60), (KITCHEN, (128, 178, 144, 206), 40, 56),
+        (KITCHEN, (144, 273, 176, 291), 72, 52), (KITCHEN, (240, 379, 256, 399), 72, 40),
+        (LIVING, (167, 8, 185, 39), 222, 58),
+        (BED, (48, 208, 80, 246), 40, 124), (BED, (48, 208, 80, 246), 200, 124),
+        (BED, (48, 208, 80, 246), 180, 66)]),
+    6: ((1, 41), (38, 37), [  # workshop
+        (KITCHEN, (57, 289, 87, 329), 32, 72), (LIVING, (52, 180, 77, 203), 74, 54),
+        (LIVING, (112, 64, 144, 108), 208, 58), (LIVING, (192, 352, 207, 375), 168, 54),
+        (KITCHEN, (144, 273, 176, 291), 204, 126), (LIVING, (167, 8, 185, 39), 20, 134)]),
+}
+
+
+def room(wall, floor, furniture):
+    tiles = load('Room_Builder_16x16.png')
+    sheets = {name: load(f'{name}_16x16.png') for name, *_ in furniture}
+    if tiles is None or None in sheets.values():
+        return None
+
+    def block(column, row, width, height):
+        return tiles.crop((column * 16, row * 16, (column + width) * 16, (row + height) * 16))
+
+    picture = Image.new('RGBA', (240, 160), (43, 38, 52, 255))
+    for x in range(0, 240, 48):
+        for y in range(40, 160, 32):
+            picture.alpha_composite(block(*floor, 3, 2), (x, y))
+    for x in range(0, 240, 16):
+        picture.alpha_composite(block(*wall, 1, 2), (x, 8))
+    for name, box, centre, bottom in sorted(furniture, key=lambda f: f[3]):
+        piece = sheets[name].crop(box)
+        piece = piece.crop(piece.getbbox())
+        picture.alpha_composite(piece, (centre - piece.width // 2, bottom - piece.height))
+    picture.paste((107, 65, 40, 255), (104, 146, 136, 160))  # door
+    picture.paste((214, 176, 110, 255), (108, 150, 132, 156))
+    return picture
+
+
 def collect():
     art = {}
 
@@ -54,6 +106,8 @@ def collect():
         add('shop', short)
     add('cafe', single('City_Props', 'Kiosk_Coffee_Cup'))
     add('workshop', single('Villas', 'Tree_House_House_1'))
+    for kind, design in ROOMS.items():
+        add(f'room{kind}', room(*design), trim=False)
     for i in range(20):
         sheet = load(f'Premade_Character_{i + 1:02d}.png')
         if sheet is not None:  # only the standing and walking rows

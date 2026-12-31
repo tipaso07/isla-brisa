@@ -164,6 +164,13 @@ function draw() {
   const house = state.objects.find(o => o[0] === inside);
   if (!house) inside = -1;
   if (house) {
+    const room = art['room' + house[1]];
+    if (room) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(room, 0, 0, 480, 320);
+      state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 180, p));
+      return;
+    }
     rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da'); rect(208, 288, 64, 32, '#6b4128');
     rect(40, 80, 110, 50, ITEMS.find(i => i[3] === house[1])[6]); rect(320, 90, 110, 44, '#a56b3f');
     label(ITEMS.find(i => i[3] === house[1])[0] + ' por dentro', 240, 36, '#17323f');
