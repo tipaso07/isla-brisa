@@ -39,17 +39,17 @@ API(isla_new) void isla_new(unsigned seed) {
     game = new Game(seed);
 }
 // The name is read from the buffer.
-API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo) {
+API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look) {
     return game->addCharacter({buffer, {energy, talk, expression, decision},
-                               static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo)});
+                               static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look});
 }
 API(isla_travel) int isla_travel(int id) { return game->travel(id); }
 // The dish name is read from the buffer.
 API(isla_invent) int isla_invent(int first, int second) { return game->invent(buffer, first, second); }
 API(isla_draft_clear) void isla_draft_clear() { drafts.clear(); }
-API(isla_draft_add) void isla_draft_add(int energy, int talk, int expression, int decision, int gender, int openTo) {
+API(isla_draft_add) void isla_draft_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look) {
     drafts.push_back({buffer, {energy, talk, expression, decision},
-                      static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo)});
+                      static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look});
 }
 API(isla_encode) const char* isla_encode() { return reply(encodeProfiles(drafts)); }
 // Reads a code from the buffer and returns the characters as JSON, or "" if it is wrong.
@@ -63,7 +63,7 @@ API(isla_decode) const char* isla_decode() {
         quote(s, p.name);
         s += ",\"values\":[" + num(p.personality.energy) + "," + num(p.personality.talk) + "," +
              num(p.personality.expression) + "," + num(p.personality.decision) + "," +
-             num(static_cast<int>(p.gender)) + "," + num(p.openTo) + "]}";
+             num(static_cast<int>(p.gender)) + "," + num(p.openTo) + "," + num(p.look) + "]}";
     }
     return reply(s + "]");
 }
@@ -107,7 +107,7 @@ API(isla_state) const char* isla_state() {
         quote(s, c.profile.name);
         s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
              ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
-             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + "}";
+             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) + "}";
     }
     s += "],\"recipes\":[";
     for (const Recipe& r : t.recipes()) {

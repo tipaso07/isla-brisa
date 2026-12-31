@@ -21,6 +21,7 @@ input[type=range]{width:60%}
 #list{position:absolute;right:6px;bottom:48px;max-height:calc(100% - 56px);overflow:auto;display:flex;flex-direction:column;gap:4px;background:#17323fee;padding:6px;border-radius:10px}
 #list button{padding:6px 9px;text-align:left}
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
+canvas.face{width:48px;height:96px;border-radius:0}
 #msg{color:#ffe9a8;text-align:center}#news,#info{font-size:12px;text-align:center}
 </style>
 </head>
@@ -39,6 +40,7 @@ textarea{width:100%;box-sizing:border-box;border-radius:8px}
 <div id="info"></div>
 <div class="row" id="choices"></div>
 <details><summary>🍳 Crear un plato</summary><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div></details>
+<small>Gráficos: LimeZu (limezu.itch.io)</small>
 <button id="reset">Reiniciar isla</button>
 </div>
 <script>

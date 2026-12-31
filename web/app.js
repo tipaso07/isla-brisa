@@ -5,13 +5,13 @@ const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigo
 const ITEMS = [ // [name, level, tile, kind, width, height, colour]
   ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
   ['Árbol', 1, null, 0, 1, 1], ['Banca', 1, null, 1, 1, 1], ['Casa', 1, null, 2, 3, 2, '#d9644a'],
-  ['Tienda', 1, null, 3, 3, 2, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 2], ['Café', 3, null, 5, 3, 2, '#9b6a45'],
-  ['Taller', 3, null, 6, 3, 2, '#7a67b8']];
+  ['Tienda', 1, null, 3, 5, 3, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 2], ['Café', 3, null, 5, 6, 3, '#9b6a45'],
+  ['Taller', 3, null, 6, 4, 2, '#7a67b8']];
 const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',
   'No se puede construir sobre agua.', 'Alguna puerta o personaje quedaría aislado.', 'Nada que deshacer.'];
 const FOODS = ['Arroz', 'Sopa', 'Pan', 'Fruta', 'Pizza', 'Ensalada', 'Helado', 'Pescado', 'Pollo', 'Pasta', 'Queso', 'Torta'];
 const $ = id => document.getElementById(id);
-let api, state, mode = 'mirar', item = 1, cam = { x: 2, y: 2 }, inside = -1, selected = -1, log = [], drag = null;
+let api, state, mode = 'mirar', item = 1, cam = { x: 2, y: 3 }, inside = -1, selected = -1, log = [], drag = null;
 
 const bytes = () => new Uint8Array(api.memory.buffer, api.isla_buffer(), 65536);
 function write(text) {
@@ -36,6 +36,7 @@ function newsText([type, a, b]) {
 }
 function refresh() {
   state = JSON.parse(read(api.isla_state()));
+  track();
   state.news.forEach(e => log.unshift(newsText(e)));
   log = log.slice(0, 6);
   $('news').textContent = log.join(' · ');
@@ -49,25 +50,95 @@ function hud() {
 const canvas = $('c'), ctx = canvas.getContext('2d');
 const rect = (x, y, w, h, colour) => { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); };
 function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(text, x, y); }
-function person(x, y, p) {
-  rect(x + 11, y + 17, 10, 11, GROUPS[p.group][1]); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
-  rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, '#4a3027'); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
-  label(p.name.slice(0, 10), x + 16, y - 1, '#17323f');
-  if (p.worried) { rect(x + 24, y + 4, 8, 13, '#fff'); label('!', x + 28, y + 15, '#d9483f'); }
+
+// Sprites are optional: every drawing has a plain-shapes fallback.
+const art = {};
+function loadArt() {
+  return Promise.all(Object.entries(ART).map(([key, url]) => new Promise(done => {
+    const image = new Image();
+    image.onload = () => { art[key] = image; done(); };
+    image.onerror = done;
+    image.src = url;
+  })));
 }
-function building([, kind, ox, oy]) {
+const STEP = 700; // milliseconds between two game ticks
+let moves = [], tickedAt = 0;
+const FACING = { right: 0, up: 1, left: 2, down: 3 };
+// Remembers where each character came from, to slide and animate the walk.
+function track() {
+  state.people.forEach((p, i) => {
+    const m = moves[i] || { x: p.x, y: p.y, facing: 'down' };
+    const dx = p.x - m.x, dy = p.y - m.y, near = Math.abs(dx) + Math.abs(dy) === 1;
+    if (dx || dy) m.facing = dx > 0 ? 'right' : dx < 0 ? 'left' : dy < 0 ? 'up' : 'down';
+    moves[i] = { x: p.x, y: p.y, fromX: near ? m.x : p.x, fromY: near ? m.y : p.y, facing: m.facing };
+  });
+}
+function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
+  const image = art['person' + p.look];
+  if (image) {
+    const frame = walking ? Math.floor(performance.now() / 110) % 6 : 0;
+    ctx.drawImage(image, (FACING[facing] * 6 + frame) * 16, walking ? 64 : 32, 16, 32, x, y - 32, 32, 64);
+  } else {
+    rect(x + 11, y + 17, 10, 11, GROUPS[p.group][1]); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
+    rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, '#4a3027'); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
+  }
+}
+function person(x, y, p, facing = 'down', walking = false) {
+  sprite(p, x, y, facing, walking);
+  const top = art['person' + p.look] ? y - 14 : y - 1;
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.strokeText(p.name.slice(0, 10), x + 16, top);
+  label(p.name.slice(0, 10), x + 16, top, '#17323f');
+  rect(x + 13, y + 33, 6, 3, GROUPS[p.group][1]); // group colour under the feet
+  if (p.worried) { rect(x + 26, y - 8, 9, 14, '#fff'); label('!', x + 30, y + 3, '#d9483f'); }
+}
+const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop'][kind]];
+function building([id, kind, ox, oy]) {
   const it = ITEMS.find(i => i[3] === kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
+  const image = spriteOf(id, kind);
+  if (image) { // standing on the bottom edge of its cells, centred
+    ctx.drawImage(image, x + it[4] * T / 2 - image.width, y + it[5] * T - image.height * 2, image.width * 2, image.height * 2);
+    return;
+  }
   if (kind === 0) { rect(x + 13, y + 18, 6, 12, '#7a4f2c'); rect(x + 4, y + 3, 24, 19, '#2f7d46'); }
   else if (kind === 1) { rect(x + 3, y + 13, 26, 7, '#a56b3f'); rect(x + 5, y + 20, 3, 9, '#5b3a22'); rect(x + 24, y + 20, 3, 9, '#5b3a22'); }
   else if (kind === 4) { rect(x + 4, y + 24, 56, 34, '#b9c3c9'); rect(x + 10, y + 30, 44, 22, '#5bc0de'); rect(x + 28, y + 10, 8, 32, '#dfe6ea'); }
   else {
-    rect(x + 4, y + 24, 88, 40, '#f3e3c3'); rect(x, y, 96, 28, it[6]); rect(x + 38, y + 36, 20, 28, '#6b4128');
-    rect(x + 10, y + 36, 18, 14, '#9fd8f0'); rect(x + 68, y + 36, 18, 14, '#9fd8f0'); label(it[0], x + 48, y + 18, '#fff');
+    const w = it[4] * T, h = it[5] * T;
+    rect(x + 4, y + 24, w - 8, h - 24, '#f3e3c3'); rect(x, y, w, 28, it[6]); rect(x + T + 6, y + h - 28, 20, 28, '#6b4128');
+    label(it[0], x + w / 2, y + 18, '#fff');
+  }
+}
+// Grass cells draw the edge of the dirt or water next to them, quarter by quarter.
+function ground(tx, ty, px, py) {
+  const at = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 0 : +state.tiles[y * state.w + x];
+  const tile = at(tx, ty);
+  if (!art.dirt22) {
+    rect(px, py, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
+    if (tile === 0) rect(px + 7, py + 10, 3, 5, '#5fa847');
+    return;
+  }
+  const full = { 1: 'dirt21', 2: 'water22' }[tile];
+  if (full) return ctx.drawImage(art[full], px, py, T, T);
+  if (tile === 3) return rect(px, py, T, T, '#e8c878');
+  ctx.drawImage(art.dirt22, px, py, T, T);
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const v = at(tx, ty + sy), h = at(tx + sx, ty), d = at(tx + sx, ty + sy);
+    for (const [other, name] of [[1, 'dirt'], [2, 'water']]) {
+      const col = sx < 0 ? 0 : 1, row = sy < 0 ? 0 : 1;
+      let piece = 0;
+      if (v === other && h === other) piece = [[1, 3], [7, 5]][row][col];
+      else if (v === other) piece = sy < 0 ? 2 : 6;
+      else if (h === other) piece = sx < 0 ? 8 : 4;
+      else if (d === other && v === 0 && h === 0) piece = [[11, 12], [10, 9]][row][col];
+      if (piece) ctx.drawImage(art[name + piece], col * 8, row * 8, 8, 8, px + col * 16, py + row * 16, 16, 16);
+    }
   }
 }
 function bubble(x, y, p) {
-  rect(x, y, 24, 22, '#fff'); rect(x + 9, y + 22, 6, 4, '#fff');
-  rect(x + 5, y + 5, 14, 13, '#e9b991'); rect(x + 5, y + 3, 14, 5, GROUPS[p.group][1]); rect(x + 8, y + 11, 2, 3, '#222'); rect(x + 14, y + 11, 2, 3, '#222');
+  rect(x, y, 26, 24, '#fff'); rect(x + 10, y + 24, 6, 4, '#fff'); rect(x, y + 22, 26, 2, GROUPS[p.group][1]);
+  const image = art['person' + p.look];
+  if (image) ctx.drawImage(image, 18 * 16, 32 + 8, 16, 16, x + 1, y - 2, 24, 24);
+  else { rect(x + 6, y + 5, 14, 13, '#e9b991'); rect(x + 9, y + 11, 2, 3, '#222'); rect(x + 15, y + 11, 2, 3, '#222'); }
 }
 // One balloon over a building for each character inside it.
 function balloons() {
@@ -75,7 +146,8 @@ function balloons() {
   state.objects.forEach(([id, kind, ox, oy]) => {
     const it = ITEMS.find(i => i[3] === kind);
     state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id).forEach((e, i, all) => out.push({
-      house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 13 + i * 26, y: Math.max(0, (oy - cam.y) * T - 24) }));
+      house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 14 + i * 28,
+      y: Math.max(0, (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
   });
   return out;
 }
@@ -87,18 +159,18 @@ function draw() {
     rect(40, 80, 110, 50, ITEMS.find(i => i[3] === house[1])[6]); rect(320, 90, 110, 44, '#a56b3f');
     label(ITEMS.find(i => i[3] === house[1])[0] + ' por dentro', 240, 36, '#17323f');
     label('Toca la puerta para salir', 240, 276, '#17323f');
-    state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 170, p));
+    state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 190, p));
     return;
   }
   cam.x = Math.max(0, Math.min(cam.x, state.w - VW)); cam.y = Math.max(0, Math.min(cam.y, state.h - VH));
-  for (let j = 0; j < VH; j++) for (let i = 0; i < VW; i++) {
-    const tile = +state.tiles[(cam.y + j) * state.w + cam.x + i];
-    rect(i * T, j * T, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
-    if (tile === 0) rect(i * T + 7, j * T + 10, 3, 5, '#5fa847');
-    if (tile === 2) rect(i * T + 6, j * T + 12, 12, 2, '#9fd4f2');
-  }
+  ctx.imageSmoothingEnabled = false;
+  for (let j = 0; j < VH; j++) for (let i = 0; i < VW; i++) ground(cam.x + i, cam.y + j, i * T, j * T);
+  const t = Math.min(1, (performance.now() - tickedAt) / STEP);
   state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
-    .concat(state.people.filter(p => p.inside < 0 && !p.away).map(p => ({ y: p.y + 1, paint: () => person((p.x - cam.x) * T, (p.y - cam.y) * T, p) })))
+    .concat(state.people.map((p, i) => ({ p, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, m }) => {
+      const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
+      return { y: y + 1.01, paint: () => person((x - cam.x) * T, (y - cam.y) * T, p, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
+    }))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
   balloons().forEach(b => bubble(b.x, b.y, b.p));
 }
@@ -167,13 +239,13 @@ function panel() {
 function tap(tx, ty, px, py) {
   if (inside >= 0) { if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1; return refresh(); }
   const x = tx + cam.x, y = ty + cam.y, it = ITEMS[item];
-  const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 24 && py >= b.y && py < b.y + 26);
+  const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
   if (hit) { selected = hit.who; inside = hit.house; return refresh(); }
   if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x, y, it[3]) : api.isla_paint(x, y, it[2])]);
   else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
   else {
     const who = state.people.findIndex(p => p.inside < 0 && !p.away && p.x === x && (p.y === y || p.y === y + 1));
-    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
+    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] - 1 && y < o[3] + i[5]; });
     selected = who;
     if (who < 0 && house) inside = house[0];
   }
@@ -203,7 +275,7 @@ function readCard(i) {
   const v = k => +$(k + i).value;
   write($('name' + i).value.trim() || `Vecino ${i + 1}`);
   return [v('energy'), v('talk'), v('expression'), v('decision'), v('gender'),
-    $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2)];
+    $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2), v('look')];
 }
 function exportCode() {
   api.isla_draft_clear();
@@ -219,8 +291,15 @@ function importCode() {
     $('name' + i).value = name;
     ['energy', 'talk', 'expression', 'decision', 'gender'].forEach((k, j) => { $(k + i).value = values[j]; });
     ['f', 'm', 'n'].forEach((k, j) => { $(k + i).checked = !!(values[5] & (1 << j)); });
+    $('look' + i).value = values[6]; face(i);
   });
   say('Personajes cargados.');
+}
+function face(i) {
+  const c = $('face' + i).getContext('2d'), image = art['person' + $('look' + i).value];
+  c.clearRect(0, 0, 16, 32);
+  if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
+  else { c.fillStyle = '#fff'; c.fillText(+$('look' + i).value + 1, 2, 20); }
 }
 function creator() {
   $('create').hidden = false;
@@ -228,10 +307,13 @@ function creator() {
   for (let i = 0; i < 3; i++) {
     const box = document.createElement('fieldset');
     box.innerHTML = `<legend>Personaje ${i + 1}</legend><input id="name${i}" maxlength="12" placeholder="Nombre">` +
+      `<div class="row"><button id="prev${i}" aria-label="Apariencia anterior">‹</button><canvas class="face" id="face${i}" width="16" height="32"></canvas><button id="next${i}" aria-label="Apariencia siguiente">›</button><input type="hidden" id="look${i}" value="${i * 4}"></div>` +
       sliders.map(([k, t]) => `<label>${t}<input type="range" id="${k}${i}" min="1" max="8" value="${2 + (i * 3 + k.length) % 6}"></label>`).join('') +
       `<label>Género<select id="gender${i}"><option value="0">Femenino</option><option value="1">Masculino</option><option value="2">No binario</option></select></label>` +
       `<div>Romance con: <label><input type="checkbox" id="f${i}">mujeres</label> <label><input type="checkbox" id="m${i}">hombres</label> <label><input type="checkbox" id="n${i}">no binarios</label></div>`;
     $('cards').append(box);
+    for (const [id, step] of [['prev', 19], ['next', 1]]) $(id + i).onclick = () => { $('look' + i).value = (+$('look' + i).value + step) % 20; face(i); };
+    face(i);
   }
   $('export').onclick = exportCode; $('import').onclick = importCode;
   $('start').onclick = () => {
@@ -244,7 +326,9 @@ function play() {
   $('create').hidden = true; $('game').hidden = false;
   refresh();
   let ticks = 0;
-  setInterval(() => { api.isla_tick(); refresh(); if (++ticks % 10 === 0) save(); }, 700);
+  setInterval(() => { api.isla_tick(); tickedAt = performance.now(); refresh(); if (++ticks % 10 === 0) save(); }, STEP);
+  const frame = () => { if (!document.hidden) draw(); requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
 }
 $('reset').onclick = () => {
   if ($('reset').dataset.sure) { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); }
@@ -257,6 +341,7 @@ async function boot() {
   const module = await WebAssembly.compile(binary);
   const imports = {};
   for (const i of WebAssembly.Module.imports(module)) (imports[i.module] ||= {})[i.name] = () => 0;
+  await loadArt();
   api = (await WebAssembly.instantiate(module, imports)).exports;
   if (api._initialize) api._initialize();
   api.isla_new(1);
