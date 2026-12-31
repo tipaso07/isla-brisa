@@ -146,7 +146,7 @@ private:
     std::vector<Event> news_;
     std::vector<Recipe> recipes_;
     std::uint32_t rng_;
-    int hour_ = 0;
+    int hour_ = 8; // a new island starts in the morning
     int xp_ = 0;
 };
 

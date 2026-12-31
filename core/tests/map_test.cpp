@@ -35,7 +35,7 @@ static void placement() {
     CHECK(m.place({3, 3}, Kind::Tree) == Result::Occupied);
     CHECK(m.paint({2, 2}, Tile::Water) == Result::Occupied);
     CHECK(m.place({19, 0}, Kind::House) == Result::OutOfBounds);
-    CHECK(m.place({5, 13}, Kind::House) == Result::WouldIsolate); // door off map
+    CHECK(m.place({5, 10}, Kind::House) == Result::WouldIsolate); // door off map
     CHECK(m.paint({10, 10}, Tile::Water) == Result::Ok);
     CHECK(m.place({10, 10}, Kind::Tree) == Result::OnWater);
     CHECK(m.place({7, 7}, Kind::Tree, {{{7, 7}}}) == Result::Occupied);
@@ -45,7 +45,7 @@ static void connectivity() {
     Map m;
     CHECK(m.place({2, 2}, Kind::House) == Result::Ok);
     const Point door = Map::door(m.objects()[0]);
-    CHECK((door == Point{3, 4}));
+    CHECK((door == Point{4, 7}));
     CHECK(m.place(door, Kind::Tree) == Result::WouldIsolate);
     CHECK(m.paint(door, Tile::Water) == Result::WouldIsolate);
     CHECK(m.tile(door) == Tile::Grass);

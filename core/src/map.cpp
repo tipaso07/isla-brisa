@@ -6,13 +6,14 @@ namespace isla {
 namespace {
 
 constexpr KindInfo kKinds[] = {
-    {1, 1, false, 1, 0}, // Tree
-    {1, 1, false, 1, 0}, // Bench
-    {3, 2, true, 1, 1},  // House
-    {5, 3, true, 1, 1},  // Shop
-    {2, 2, false, 2, 0}, // Fountain
-    {6, 3, true, 3, 3},  // Cafe
-    {4, 2, true, 3, 2},  // Workshop
+    // A footprint covers everything the drawing shows, so nobody gets hidden.
+    {2, 3, false, 1, 0}, // Tree
+    {2, 2, false, 1, 0}, // Bench
+    {4, 5, true, 1, 2},  // House
+    {5, 5, true, 1, 1},  // Shop
+    {2, 3, false, 2, 0}, // Fountain
+    {6, 9, true, 3, 3},  // Cafe
+    {4, 4, true, 3, 2},  // Workshop
 };
 
 struct Size {

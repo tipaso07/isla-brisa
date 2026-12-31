@@ -88,7 +88,7 @@ static void sameSeedSameStory() {
         t->add(person("c"));
         t->catchUp(1000);
     }
-    CHECK(a.hour() == kMaxOfflineHours);
+    CHECK(a.hour() == 8 + kMaxOfflineHours);
     CHECK(a.friendship(0, 1) == b.friendship(0, 1));
     CHECK(a.takeNews().size() == b.takeNews().size());
     CHECK(a.partner(0) == -1);

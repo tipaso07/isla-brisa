@@ -16,17 +16,27 @@ static int failures = 0;
 int main() {
     Game g(3);
     CHECK(g.map().xp() == 0);
-    CHECK(g.map().objects().size() == 4);
+    CHECK(g.map().objects().size() == 5);
     for (const char* n : {"Uno", "Dos con espacio", "Tres:3"}) CHECK(g.addCharacter({n}) >= 0);
 
-    for (int i = 0; i < 5000; ++i) {
+    CHECK(g.home(0) != g.home(1) && g.home(1) != g.home(2) && g.home(0) != g.home(2));
+    int visits = 0;
+    for (int i = 0; i < 20000; ++i) {
         g.tick();
         for (int c = 0; c < 3; ++c) {
             const Actor& a = g.actor(c);
             CHECK(a.inside != kNoObject || g.map().walkable(a.pos));
+            // Nobody stays in someone else's house without its owner.
+            for (int o = 0; o < 3; ++o) {
+                if (o != c && a.inside == g.home(o)) {
+                    CHECK(g.actor(o).inside == a.inside);
+                    ++visits;
+                }
+            }
         }
     }
     CHECK(g.map().xp() > 0);
+    CHECK(visits > 0);
     CHECK(g.town().bond(0, 1) != Bond::Strangers);
 
     const std::string data = g.save();

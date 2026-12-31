@@ -22,6 +22,7 @@ public:
     const Map& map() const { return map_; }
     const Town& town() const { return town_; }
     const Actor& actor(int id) const { return walkers_.at(id).actor; }
+    int home(int id) const { return walkers_.at(id).home; } // house object id, or kNoObject
     std::vector<Event> takeNews() { return town_.takeNews(); }
 
     Result paint(Point p, Tile tile);
@@ -46,12 +47,16 @@ private:
         std::vector<Point> path;
         int goal = kNoObject;
         int wait = 0;
+        int home = kNoObject;
     };
 
     std::vector<Actor> actors() const;
     const Object* object(int id) const;
     void move(int id);
     void decide(int id);
+    void assignHomes();
+    bool ownerInside(int house) const;
+    void sendVisitorsOut();
     void forgetRoutes();
     Result after(Result result);
     bool after(bool done);
