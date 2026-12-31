@@ -1,17 +1,19 @@
 // Screen and controls only: every game rule lives in core/ (C++).
-const KEY = 'isla-brisa-v2', T = 32, VW = 15, VH = 10;
+const KEY = 'isla-brisa-v2', T = 32, WIDTH = 960, HEIGHT = 640, ZOOMS = [1, 1.5, 2, 3];
+let zoom = 1.5;
+const viewW = () => WIDTH / (T * zoom), viewH = () => HEIGHT / (T * zoom);
 const GROUPS = [['Tranqui', '#3f9d5a'], ['Chispa', '#e8b51e'], ['Líder', '#d9483f'], ['Soñador', '#3b72c4']];
 const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigos', 'pareja'];
 const ITEMS = [ // [name, level, tile, kind, width, height, colour]
   ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
-  ['Árbol', 1, null, 0, 1, 1], ['Banca', 1, null, 1, 1, 1], ['Casa', 1, null, 2, 3, 2, '#d9644a'],
-  ['Tienda', 1, null, 3, 5, 3, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 2], ['Café', 3, null, 5, 6, 3, '#9b6a45'],
-  ['Taller', 3, null, 6, 4, 2, '#7a67b8']];
+  ['Árbol', 1, null, 0, 2, 3], ['Banca', 1, null, 1, 2, 2], ['Casa', 1, null, 2, 4, 5, '#d9644a'],
+  ['Tienda', 1, null, 3, 5, 5, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 3], ['Café', 3, null, 5, 6, 9, '#9b6a45'],
+  ['Taller', 3, null, 6, 4, 4, '#7a67b8']];
 const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',
   'No se puede construir sobre agua.', 'Alguna puerta o personaje quedaría aislado.', 'Nada que deshacer.'];
 const FOODS = ['Arroz', 'Sopa', 'Pan', 'Fruta', 'Pizza', 'Ensalada', 'Helado', 'Pescado', 'Pollo', 'Pasta', 'Queso', 'Torta'];
 const $ = id => document.getElementById(id);
-let api, state, mode = 'mirar', item = 1, cam = { x: 2, y: 3 }, inside = -1, selected = -1, log = [], drag = null;
+let api, state, mode = 'mirar', item = 1, cam = { x: 0, y: 0.8 }, inside = -1, selected = -1, log = [], drag = null;
 
 const bytes = () => new Uint8Array(api.memory.buffer, api.isla_buffer(), 65536);
 function write(text) {
@@ -97,15 +99,7 @@ function building([id, kind, ox, oy]) {
   const image = spriteOf(id, kind);
   if (image) { // standing on the bottom edge of its cells, centred
     const left = x + it[4] * T / 2 - image.width, top = y + it[5] * T - image.height * 2;
-    // See-through while someone walks behind it.
-    const behind = state.people.some(p => {
-      if (p.inside >= 0 || p.away || p.y >= oy + it[5]) return false;
-      const px = (p.x - cam.x) * T, py = (p.y - cam.y) * T;
-      return px + 28 > left && px + 4 < left + image.width * 2 && py + T > top && py - 24 < top + image.height * 2;
-    });
-    ctx.globalAlpha = behind ? 0.45 : 1;
     ctx.drawImage(image, left, top, image.width * 2, image.height * 2);
-    ctx.globalAlpha = 1;
     return;
   }
   if (kind === 0) { rect(x + 13, y + 18, 6, 12, '#7a4f2c'); rect(x + 4, y + 3, 24, 19, '#2f7d46'); }
@@ -156,31 +150,104 @@ function balloons() {
     const it = ITEMS.find(i => i[3] === kind);
     state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id).forEach((e, i, all) => out.push({
       house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 14 + i * 28,
-      y: Math.max(0, (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
+      y: Math.max(Math.max(0, -cam.y * T), (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
   });
   return out;
 }
+// Keeps the camera on the island (centred if the view is larger) and on whole pixels.
+function clampCam() {
+  const fit = (v, size, view) => size <= view ? (size - view) / 2 : Math.max(0, Math.min(v, size - view));
+  const snap = v => Math.round(v * T * zoom) / (T * zoom);
+  cam = { x: snap(fit(cam.x, state.w, viewW())), y: snap(fit(cam.y, state.h, viewH())) };
+}
+function setZoom(step) {
+  const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + step))];
+  const cx = cam.x + viewW() / 2, cy = cam.y + viewH() / 2;
+  zoom = next;
+  cam = { x: cx - viewW() / 2, y: cy - viewH() / 2 };
+  draw();
+}
+
+// What people do indoors is only for show; friendships change in the core.
+const SPOTS = {
+  2: [[196, 150, '💬'], [396, 134, '🛌'], [112, 102, '✨'], [344, 100, '📖'], [44, 214, '🧺'], [410, 222, '🧸']],
+  3: [[50, 108, '🛒'], [160, 100, '🥫'], [224, 100, '🍞'], [324, 100, '🧀'], [60, 228, '🧾'], [396, 230, '🍎']],
+  5: [[50, 214, '☕'], [380, 214, '🍰'], [128, 92, '🫖'], [350, 118, '☕'], [220, 190, '💬']],
+  6: [[50, 126, '🔨'], [132, 100, '📐'], [320, 100, '🌍'], [392, 220, '🔧'], [230, 180, '💡']],
+};
+const indoor = new Map();
+let drawnAt = 0;
+function liveIndoors(kind, people) {
+  const now = performance.now(), dt = Math.min(0.05, (now - drawnAt) / 1000);
+  drawnAt = now;
+  const night = state.hour % 24 >= 22 || state.hour % 24 < 7;
+  for (const { p, i } of people) {
+    let a = indoor.get(i);
+    if (!a || a.room !== inside) {
+      a = { room: inside, x: 224, y: 250, spot: -1, until: 0, facing: 'up' };
+      indoor.set(i, a);
+    }
+    const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
+    if (a.spot < 0 || (!a.moving && now > a.until)) {
+      const free = SPOTS[kind].map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot);
+      a.spot = night && kind === 2 && !taken.has(1) ? 1 : free[Math.floor(Math.random() * free.length)];
+      a.until = 0;
+    }
+    const [tx, ty] = SPOTS[kind][a.spot], far = Math.hypot(tx - a.x, ty - a.y);
+    a.moving = far > 1;
+    if (a.moving) {
+      const step = Math.min(far, 70 * dt), dx = tx - a.x, dy = ty - a.y;
+      a.x += dx / far * step; a.y += dy / far * step;
+      a.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+    } else if (!a.until) {
+      a.until = now + 2500 + Math.random() * 4000;
+      a.facing = 'down';
+    }
+  }
+}
+// Two people standing close talk, argue or flirt, depending on their bond.
+function mood(i, people) {
+  const a = indoor.get(i);
+  for (const other of people) {
+    const b = indoor.get(other.i);
+    if (other.i === i || a.moving || b.moving || Math.hypot(a.x - b.x, a.y - b.y) > 100) continue;
+    const pair = state.pairs.find(x => (x.a === i && x.b === other.i) || (x.b === i && x.a === other.i));
+    a.facing = Math.abs(b.x - a.x) > 30 ? (b.x > a.x ? 'right' : 'left') : 'down';
+    return pair.fight ? '💢' : pair.bond === 5 ? '💕' : (Math.floor(performance.now() / 900) + i) % 2 ? '💬' : '😄';
+  }
+  return null;
+}
+function drawRoom(house) {
+  const kind = house[1], it = ITEMS.find(i => i[3] === kind), room = art['room' + kind];
+  const night = state.hour % 24 >= 22 || state.hour % 24 < 7;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  if (room) ctx.drawImage(room, 0, 0, 480, 320);
+  else {
+    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da'); rect(208, 288, 64, 32, '#6b4128');
+    label(it[0] + ' por dentro', 240, 36, '#17323f');
+  }
+  const people = state.people.map((p, i) => ({ p, i })).filter(e => e.p.inside === inside);
+  liveIndoors(kind, people);
+  people.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
+    const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
+    const icon = a.moving ? null : night && kind === 2 ? '💤' : mood(i, people) || SPOTS[kind][a.spot][2];
+    person(x, y, p, a.facing, a.moving);
+    if (icon) { rect(x + 4, y - 50, 24, 22, '#fff'); ctx.font = '15px system-ui'; ctx.fillStyle = '#000'; ctx.fillText(icon, x + 16, y - 34); }
+  });
+}
 function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  rect(0, 0, WIDTH, HEIGHT, '#17323f');
   const house = state.objects.find(o => o[0] === inside);
   if (!house) inside = -1;
-  if (house) {
-    const room = art['room' + house[1]];
-    if (room) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(room, 0, 0, 480, 320);
-      state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 180, p));
-      return;
-    }
-    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da'); rect(208, 288, 64, 32, '#6b4128');
-    rect(40, 80, 110, 50, ITEMS.find(i => i[3] === house[1])[6]); rect(320, 90, 110, 44, '#a56b3f');
-    label(ITEMS.find(i => i[3] === house[1])[0] + ' por dentro', 240, 36, '#17323f');
-    label('Toca la puerta para salir', 240, 276, '#17323f');
-    state.people.filter(p => p.inside === inside).forEach((p, i) => person(130 + i * 90, 190, p));
-    return;
-  }
-  cam.x = Math.max(0, Math.min(cam.x, state.w - VW)); cam.y = Math.max(0, Math.min(cam.y, state.h - VH));
-  ctx.imageSmoothingEnabled = false;
-  for (let j = 0; j < VH; j++) for (let i = 0; i < VW; i++) ground(cam.x + i, cam.y + j, i * T, j * T);
+  $('zoom').hidden = !!house;
+  if (house) return drawRoom(house);
+  clampCam();
+  ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
+  for (let ty = Math.max(0, Math.floor(cam.y)); ty < Math.min(state.h, cam.y + viewH()); ty++)
+    for (let tx = Math.max(0, Math.floor(cam.x)); tx < Math.min(state.w, cam.x + viewW()); tx++)
+      ground(tx, ty, (tx - cam.x) * T, (ty - cam.y) * T);
   const t = Math.min(1, (performance.now() - tickedAt) / STEP);
   state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
     .concat(state.people.map((p, i) => ({ p, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, m }) => {
@@ -202,11 +269,12 @@ function goTo(i) {
   selected = i; mode = 'mirar'; listOpen = false;
   if (p.away) { inside = -1; say(`${p.name} está de viaje.`); }
   else if (p.inside >= 0) inside = p.inside;
-  else { inside = -1; cam = { x: p.x - 7, y: p.y - 5 }; }
+  else { inside = -1; cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 }; }
 }
 let listOpen = false, listShown = '';
 function list() {
-  const where = p => p.away ? '✈️ de viaje' : p.inside >= 0 ? '🏠 adentro' : '🌿 afuera';
+  const where = p => p.away ? '✈️ de viaje' : p.inside < 0 ? '🌿 afuera' : p.inside === p.home ? '🏠 en su casa' :
+    state.objects.find(o => o[0] === p.inside)?.[1] === 2 ? '🚪 de visita' : '🏬 adentro';
   const key = JSON.stringify([listOpen, state.people.map(p => [p.name, where(p)])]);
   if (key === listShown) return;
   listShown = key;
@@ -254,29 +322,53 @@ function panel() {
 
 function tap(tx, ty, px, py) {
   if (inside >= 0) { if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1; return refresh(); }
-  const x = tx + cam.x, y = ty + cam.y, it = ITEMS[item];
+  const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y), it = ITEMS[item];
   const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
   if (hit) { selected = hit.who; inside = hit.house; return refresh(); }
-  if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x, y, it[3]) : api.isla_paint(x, y, it[2])]);
+  if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x - ((it[4] - 1) >> 1), y - it[5] + 1, it[3]) : api.isla_paint(x, y, it[2])]);
   else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
   else {
     const who = state.people.findIndex(p => p.inside < 0 && !p.away && p.x === x && (p.y === y || p.y === y + 1));
-    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] - 1 && y < o[3] + i[5]; });
+    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
     selected = who;
     if (who < 0 && house) inside = house[0];
   }
   save(); refresh();
 }
-const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * 480 / r.width, y: (e.clientY - r.top) * 320 / r.height }; };
-canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drag = { ...point(e), cx: cam.x, cy: cam.y, moved: false }; };
-canvas.onpointermove = e => {
-  if (!drag || mode !== 'mirar' || inside >= 0) return;
-  const p = point(e);
-  if (Math.hypot(p.x - drag.x, p.y - drag.y) > 14) drag.moved = true;
-  if (drag.moved) { cam.x = drag.cx - Math.round((p.x - drag.x) / T); cam.y = drag.cy - Math.round((p.y - drag.y) / T); draw(); }
+const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * WIDTH / r.width, y: (e.clientY - r.top) * HEIGHT / r.height }; };
+const fingers = new Map();
+let pinch = 0;
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, point(e));
+  if (fingers.size === 2) { pinch = spread(); drag = null; }
+  else drag = { ...point(e), cx: cam.x, cy: cam.y, moved: false };
 };
-canvas.onpointerup = e => { if (drag && !drag.moved) { const p = point(e); tap(Math.floor(p.x / T), Math.floor(p.y / T), p.x, p.y); } drag = null; };
-canvas.onpointercancel = () => { drag = null; };
+canvas.onpointermove = e => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, point(e));
+  if (fingers.size === 2 && inside < 0) {
+    const d = spread();
+    if (d > pinch * 1.3 || d < pinch * 0.75) { setZoom(d > pinch ? 1 : -1); pinch = d; }
+    return;
+  }
+  if (!drag || inside >= 0) return;
+  const p = point(e);
+  if (Math.hypot(p.x - drag.x, p.y - drag.y) > 24) drag.moved = true;
+  if (drag.moved) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
+};
+canvas.onpointerup = e => {
+  fingers.delete(e.pointerId);
+  if (drag && !drag.moved) {
+    const p = point(e), scale = inside >= 0 ? 2 : zoom, x = p.x / scale, y = p.y / scale;
+    tap(Math.floor(x / T), Math.floor(y / T), x, y);
+  }
+  drag = null;
+};
+canvas.onpointercancel = e => { fingers.delete(e.pointerId); drag = null; };
+canvas.onwheel = e => { e.preventDefault(); if (inside < 0) setZoom(e.deltaY < 0 ? 1 : -1); };
+$('closer').onclick = () => setZoom(1);
+$('farther').onclick = () => setZoom(-1);
 
 FOODS.forEach((food, i) => { for (const id of ['first', 'second']) $(id).add(new Option(food, i)); });
 $('second').value = 1;

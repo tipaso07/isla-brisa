@@ -107,7 +107,7 @@ API(isla_state) const char* isla_state() {
         quote(s, c.profile.name);
         s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
              ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
-             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) + "}";
+             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) + ",\"home\":" + num(game->home(i)) + "}";
     }
     s += "],\"recipes\":[";
     for (const Recipe& r : t.recipes()) {
