@@ -1,0 +1,8 @@
+assets/*
+!assets/README.md
+*.zip
+.env
+.dev.vars
+build/
+node_modules/
+sdkconfig

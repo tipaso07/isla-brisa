@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Isla Brisa (prototipo)</title>
+<style>
+body{margin:0;background:#17323f;color:#fff;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:8px;gap:8px;-webkit-user-select:none;user-select:none}
+canvas{width:100%;max-width:640px;image-rendering:pixelated;touch-action:none;border-radius:8px;background:#000}
+.row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:640px}
+button{background:#fff;color:#17323f;border:0;border-radius:10px;padding:9px 11px;font:600 13px system-ui;min-width:42px}
+button.on{background:#ffc94d}
+button:disabled{opacity:.4}
+#hud,#msg{max-width:640px;text-align:center}
+#msg{min-height:36px;color:#ffe9a8}
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<canvas id="c" width="480" height="320"></canvas>
+<div id="msg" aria-live="polite"></div>
+<div class="row" id="modes"></div>
+<div class="row" id="items"></div>
+<div class="row" id="pad"></div>
+<script>
+const T=32,VW=15,VH=10,MW=40,MH=30;
+const SIZE=[[20,15],[30,20],[40,30]],NEED=[0,200,600];
+const ITEMS={
+ pasto:{n:'Pasto',lv:1,g:0},camino:{n:'Camino',lv:1,g:1},agua:{n:'Agua',lv:1,g:2},arena:{n:'Arena',lv:2,g:3},
+ arbol:{n:'Árbol',lv:1,w:1,h:1},banca:{n:'Banca',lv:1,w:1,h:1},
+ casa:{n:'Casa',lv:1,w:3,h:2,door:1,c:'#d9644a'},tienda:{n:'Tienda',lv:2,w:3,h:2,door:1,c:'#4a8fd9'},
+ plaza:{n:'Fuente',lv:2,w:2,h:2},cafe:{n:'Café',lv:3,w:3,h:2,door:1,c:'#9b6a45'},taller:{n:'Taller',lv:3,w:3,h:2,door:1,c:'#7a67b8'}};
+const KEY='isla-brisa-v1';
+let S,mode='mirar',item='camino',cur={x:8,y:7},cam={x:2,y:2},inside=null,history=[],drag=null;
+
+function fresh(){
+ const g=[...Array(MH)].map(()=>Array(MW).fill(0));
+ for(let x=3;x<17;x++)g[8][x]=1;
+ return {g,obj:[{t:'casa',x:4,y:6},{t:'casa',x:11,y:6},{t:'arbol',x:9,y:5},{t:'arbol',x:16,y:11}],
+  xp:0,built:{},day:1,clock:0,daily:{},friend:{},
+  npc:[['Vecino 1','#e0524a',6,8],['Vecino 2','#3f9d5a',10,8],['Vecino 3','#3b72c4',13,8]].map(([n,c,x,y],i)=>({n,c,x,y,hunger:20+i*25,path:[],in:null,wait:0,goal:null,worry:false}))};
+}
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.g)S=fresh();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+const level=()=>S.xp>=NEED[2]?3:S.xp>=NEED[1]?2:1;
+const bounds=()=>SIZE[level()-1];
+const inMap=(x,y)=>x>=0&&y>=0&&x<bounds()[0]&&y<bounds()[1];
+const objAt=(x,y,list=S.obj)=>list.find(o=>x>=o.x&&y>=o.y&&x<o.x+ITEMS[o.t].w&&y<o.y+ITEMS[o.t].h);
+const walk=(x,y,list=S.obj,g=S.g)=>inMap(x,y)&&g[y][x]!==2&&!objAt(x,y,list);
+const door=o=>({x:o.x+1,y:o.y+ITEMS[o.t].h});
+function path(a,b,list=S.obj,g=S.g){
+ const k=(x,y)=>y*MW+x,prev=new Map([[k(a.x,a.y),null]]),q=[[a.x,a.y]];
+ while(q.length){
+  const [x,y]=q.shift();
+  if(x===b.x&&y===b.y){const out=[];let p=k(x,y);while(prev.get(p)!==null){out.unshift({x:p%MW,y:p/MW|0});p=prev.get(p)}return out}
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;
+   if(!prev.has(k(nx,ny))&&walk(nx,ny,list,g)){prev.set(k(nx,ny),k(x,y));q.push([nx,ny])}}
+ }
+ return null;
+}
+// todas las puertas y personajes deben seguir conectados
+function connected(list,g){
+ const pts=list.filter(o=>ITEMS[o.t].door).map(door).concat(S.npc.filter(n=>!n.in).map(n=>({x:n.x,y:n.y})));
+ if(pts.some(p=>!walk(p.x,p.y,list,g)))return false;
+ return pts.every(p=>path(pts[0],p,list,g));
+}
+const say=t=>document.getElementById('msg').textContent=t;
+function gain(n,why){
+ const before=level();S.xp+=n;say(`+${n} de experiencia: ${why}`);
+ if(level()>before)say(`¡Nivel ${level()}! La isla creció y hay elementos nuevos.`);
+ ui();
+}
+function snapshot(){history.push(JSON.stringify({g:S.g,obj:S.obj}));if(history.length>40)history.shift()}
+function place(x,y){
+ const it=ITEMS[item];if(level()<it.lv)return;
+ const g=S.g.map(r=>r.slice()),list=S.obj.slice(),cells=[];
+ if(it.g!==undefined){
+  if(!inMap(x,y)||g[y][x]===it.g)return;
+  if(objAt(x,y))return say('Primero borra el objeto de esa casilla.');
+  if(it.g===2&&S.npc.some(n=>!n.in&&n.x===x&&n.y===y))return say('Hay alguien ahí.');
+  g[y][x]=it.g;cells.push([x,y]);
+ }else{
+  for(let j=0;j<it.h;j++)for(let i=0;i<it.w;i++){const a=x+i,b=y+j;
+   if(!inMap(a,b))return say('Se sale de la isla.');
+   if(g[b][a]===2)return say('No se puede construir sobre agua.');
+   if(objAt(a,b)||S.npc.some(n=>!n.in&&n.x===a&&n.y===b))return say('Ese espacio está ocupado.');
+   cells.push([a,b]);}
+  list.push({t:item,x,y});
+ }
+ if(!connected(list,g))return say('No se puede: alguna puerta o vecino quedaría aislado.');
+ snapshot();S.g=g;S.obj=list;S.npc.forEach(n=>n.path=[]);
+ const isNew=cells.some(([a,b])=>!S.built[a+','+b]);
+ cells.forEach(([a,b])=>S.built[a+','+b]=1);
+ if(it.w&&isNew)gain(20,'construcción nueva');else say('Listo.');
+ save();
+}
+function erase(x,y){
+ const o=objAt(x,y);
+ if(o){
+  if(S.npc.some(n=>n.in&&S.obj[n.in.i]===o))return say('Hay alguien dentro.');
+  snapshot();const refs=S.npc.map(n=>n.in&&S.obj[n.in.i]);
+  S.obj=S.obj.filter(a=>a!==o);
+  S.npc.forEach((n,i)=>{if(n.in)n.in.i=S.obj.indexOf(refs[i]);n.path=[];n.goal=null});
+ }else if(inMap(x,y)&&S.g[y][x]){snapshot();S.g[y][x]=0}else return;
+ say('Borrado.');save();
+}
+function undo(){
+ if(!history.length)return say('Nada que deshacer.');
+ if(S.npc.some(n=>n.in))return say('Espera a que todos salgan para deshacer.');
+ const h=JSON.parse(history.pop());
+ if(!connected(h.obj,h.g))return say('No se puede deshacer: hay alguien en ese lugar.');
+ S.g=h.g;S.obj=h.obj;S.npc.forEach(n=>{n.path=[];n.goal=null});save();say('Deshecho.');
+}
+function once(key,max){const k=S.day+':'+key;S.daily[k]=(S.daily[k]||0)+1;return S.daily[k]<=max}
+
+function step(){
+ S.clock++;
+ if(S.clock>=300){S.clock=0;S.day++;S.daily={};say(`Empieza el día ${S.day}.`)}
+ S.npc.forEach(n=>{
+  n.hunger=Math.min(100,n.hunger+1);
+  if(n.in){
+   if(--n.wait<=0){const o=S.obj[n.in.i];const d=door(o);n.x=d.x;n.y=d.y;n.in=null}
+   return;
+  }
+  if(!n.worry&&Math.random()<.008)n.worry=true;
+  if(!n.path.length){
+   if(n.goal!==null){
+    const o=S.obj[n.goal];n.goal=null;
+    if(o){const d=door(o);if(d.x===n.x&&d.y===n.y&&S.npc.filter(m=>m.in&&S.obj[m.in.i]===o).length<3){
+     n.in={i:S.obj.indexOf(o),x:3+Math.random()*9|0,y:4+Math.random()*4|0};n.wait=12+Math.random()*15|0;
+     if(o.t==='tienda')n.hunger=0;return}}
+   }
+   const doors=S.obj.map((o,i)=>[o,i]).filter(([o])=>ITEMS[o.t].door);
+   if(doors.length&&Math.random()<.2){
+    const food=doors.filter(([o])=>o.t==='tienda');
+    const [o,i]=(n.hunger>70&&food.length?food:doors)[Math.random()*(n.hunger>70&&food.length?food:doors).length|0];
+    const p=path(n,door(o));if(p){n.path=p;n.goal=i}
+   }else{
+    const t={x:n.x+(Math.random()*9|0)-4,y:n.y+(Math.random()*7|0)-3};
+    if(walk(t.x,t.y))n.path=path(n,t)||[];
+   }
+  }
+  const s=n.path.shift();
+  if(s){if(walk(s.x,s.y)){n.x=s.x;n.y=s.y}else{n.path=[];n.goal=null}}
+ });
+ for(let i=0;i<3;i++)for(let j=i+1;j<3;j++){
+  const a=S.npc[i],b=S.npc[j];
+  const near=a.in&&b.in?a.in.i===b.in.i:!a.in&&!b.in&&Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<=1;
+  if(near&&Math.random()<.35&&once('charla'+i+j,3)){
+   const k=i+''+j;S.friend[k]=(S.friend[k]||0)+10;
+   gain(5,`${a.n} y ${b.n} charlaron`);
+   if(S.friend[k]===100)gain(50,`${a.n} y ${b.n} ya son mejores amigos`);
+  }
+ }
+ if(S.clock%10===0)save();
+}
+
+const c=document.getElementById('c'),x2=c.getContext('2d');
+const R=(x,y,w,h,f)=>{x2.fillStyle=f;x2.fillRect(x|0,y|0,w,h)};
+function person(px,py,n){
+ R(px+9,py+28,14,3,'rgba(0,0,0,.25)');R(px+11,py+17,10,10,n.c);R(px+11,py+27,4,3,'#333');R(px+17,py+27,4,3,'#333');
+ R(px+8,py+3,16,15,'#f0c29c');R(px+8,py+1,16,6,'#4a3027');R(px+12,py+10,2,3,'#222');R(px+18,py+10,2,3,'#222');
+ if(n.worry){R(px+22,py-6,10,13,'#fff');R(px+26,py-4,3,6,'#e0524a');R(px+26,py+3,3,2,'#e0524a')}
+}
+function drawObj(o,px,py){
+ const it=ITEMS[o.t];
+ if(o.t==='arbol'){R(px+13,py+18,6,12,'#7a4f2c');R(px+4,py+4,24,18,'#2f7d46');R(px+8,py,16,8,'#3d9656')}
+ else if(o.t==='banca'){R(px+3,py+12,26,6,'#a56b3f');R(px+3,py+20,26,4,'#8a5630');R(px+5,py+24,3,6,'#5b3a22');R(px+24,py+24,3,6,'#5b3a22')}
+ else if(o.t==='plaza'){R(px+4,py+24,56,34,'#b9c3c9');R(px+10,py+30,44,22,'#5bc0de');R(px+28,py+10,8,32,'#dfe6ea');R(px+22,py+8,20,6,'#8fd8ee')}
+ else{R(px+4,py+24,88,40,'#f3e3c3');R(px,py,96,28,it.c);R(px,py+24,96,4,'rgba(0,0,0,.25)');
+  R(px+38,py+36,20,28,'#6b4128');R(px+52,py+50,3,3,'#ffd35a');R(px+10,py+36,18,14,'#9fd8f0');R(px+68,py+36,18,14,'#9fd8f0');
+  x2.fillStyle='#fff';x2.font='bold 12px system-ui';x2.textAlign='center';x2.fillText(it.n,px+48,py+17)}
+}
+function draw(){
+ if(inside!==null&&!S.obj[inside])inside=null;
+ if(inside!==null){
+  const o=S.obj[inside];
+  R(0,0,480,320,'#e9d3a7');for(let i=0;i<15;i++)for(let j=2;j<10;j++)if((i+j)%2)R(i*T,j*T,T,T,'#dfc593');
+  R(0,0,480,64,'#c9e3da');R(208,288,64,32,'#6b4128');
+  const f={casa:[['#8a4a5a',32,80,96,48],['#fff',36,84,32,40],['#a56b3f',320,96,96,40]],tienda:[['#a56b3f',32,70,416,30],['#e0524a',48,62,24,16],['#f2b134',112,62,24,16],['#3f9d5a',176,62,24,16],['#8a5630',352,200,96,40]],cafe:[['#6b4128',32,70,160,36],['#a56b3f',96,176,64,48],['#a56b3f',320,176,64,48]],taller:[['#777',48,100,128,56],['#a56b3f',304,100,128,56],['#f2b134',336,88,20,20]]}[o.t];
+  f.forEach(([col,a,b,w,h])=>R(a,b,w,h,col));
+  x2.fillStyle='#17323f';x2.font='bold 16px system-ui';x2.textAlign='center';x2.fillText(ITEMS[o.t].n+' por dentro',240,28);
+  x2.fillText('Toca la puerta para salir',240,278);
+  S.npc.filter(n=>n.in&&n.in.i===inside).forEach(n=>{person(n.in.x*T,n.in.y*T,n);x2.fillStyle='#17323f';x2.font='11px system-ui';x2.fillText(n.n,n.in.x*T+16,n.in.y*T-9)});
+  return;
+ }
+ const [bw,bh]=bounds();
+ cam.x=Math.max(0,Math.min(cam.x,bw-VW));cam.y=Math.max(0,Math.min(cam.y,bh-VH));
+ for(let j=0;j<VH;j++)for(let i=0;i<VW;i++){
+  const a=cam.x+i,b=cam.y+j,t=S.g[b][a],px=i*T,py=j*T;
+  R(px,py,T,T,['#7cc45f','#d8b47a','#4aa3d8','#f0dc9a'][t]);
+  if(t===0){R(px+6,py+9,3,5,'#5fa847');R(px+22,py+21,3,5,'#5fa847')}
+  if(t===2){R(px+5,py+10,12,2,'#9fd4f2');R(px+16,py+23,10,2,'#9fd4f2')}
+  if(t===1||t===3){R(px+8,py+7,3,3,'#c39a60');R(px+21,py+20,3,3,'#c39a60')}
+  // bordes entre agua y tierra
+  if(t===2)[[0,-1,0,0,T,4],[0,1,0,28,T,4],[-1,0,0,0,4,T],[1,0,28,0,4,T]].forEach(([dx,dy,ox,oy,w,h])=>{const r=S.g[b+dy]?.[a+dx];if(r!==undefined&&r!==2)R(px+ox,py+oy,w,h,'#e8f6ff')});
+ }
+ const things=S.obj.map(o=>({y:o.y+ITEMS[o.t].h,f:()=>drawObj(o,(o.x-cam.x)*T,(o.y-cam.y)*T)}))
+  .concat(S.npc.filter(n=>!n.in).map(n=>({y:n.y+1,f:()=>person((n.x-cam.x)*T,(n.y-cam.y)*T,n)})));
+ things.sort((a,b)=>a.y-b.y).forEach(t=>t.f());
+ if(mode!=='mirar'){
+  const it=ITEMS[item],w=mode==='construir'&&it.w||1,h=mode==='construir'&&it.h||1;
+  x2.strokeStyle=mode==='borrar'?'#ff3b30':'#fff';x2.lineWidth=3;x2.strokeRect((cur.x-cam.x)*T+1,(cur.y-cam.y)*T+1,w*T-2,h*T-2);
+ }
+}
+function tap(tx,ty){
+ if(inside!==null){if(ty>=8&&tx>=6&&tx<=8){inside=null;say('')}return}
+ cur={x:tx+cam.x,y:ty+cam.y};
+ if(mode==='construir')return place(cur.x,cur.y);
+ if(mode==='borrar')return erase(cur.x,cur.y);
+ const n=S.npc.find(n=>!n.in&&n.x===cur.x&&n.y===cur.y);
+ if(n){if(n.worry){n.worry=false;gain(15,`ayudaste a ${n.n}`);save()}else say(`${n.n}: hambre ${n.hunger}/100`);return}
+ const o=objAt(cur.x,cur.y);
+ if(o&&ITEMS[o.t].door){inside=S.obj.indexOf(o);const who=S.npc.filter(n=>n.in&&n.in.i===inside).map(n=>n.n);say(who.length?'Dentro: '+who.join(', '):'No hay nadie ahora.')}
+}
+const cell=e=>{const r=c.getBoundingClientRect();return {px:(e.clientX-r.left)*480/r.width,py:(e.clientY-r.top)*320/r.height}};
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);const p=cell(e);drag={...p,cx:cam.x,cy:cam.y,moved:false,last:''}};
+c.onpointermove=e=>{
+ if(!drag||inside!==null)return;const p=cell(e),tx=p.px/T|0,ty=p.py/T|0;
+ if(Math.hypot(p.px-drag.px,p.py-drag.py)>14)drag.moved=true;
+ if(!drag.moved)return;
+ if(mode==='mirar'){cam.x=drag.cx-Math.round((p.px-drag.px)/T);cam.y=drag.cy-Math.round((p.py-drag.py)/T)}
+ else if(ITEMS[item].g!==undefined&&mode==='construir'&&drag.last!==tx+','+ty){
+  if(!drag.last)tap(drag.px/T|0,drag.py/T|0);
+  drag.last=tx+','+ty;tap(tx,ty)}
+};
+c.onpointerup=e=>{if(drag&&!drag.moved){const p=cell(e);tap(p.px/T|0,p.py/T|0)}drag=null};
+c.onpointercancel=()=>drag=null;
+
+function move(dx,dy){
+ if(inside!==null)return;const [bw,bh]=bounds();
+ cur.x=Math.max(0,Math.min(bw-1,cur.x+dx));cur.y=Math.max(0,Math.min(bh-1,cur.y+dy));
+ cam.x=Math.max(Math.min(cam.x,cur.x),cur.x-VW+1);cam.y=Math.max(Math.min(cam.y,cur.y),cur.y-VH+1);
+}
+const A=()=>inside!==null?(inside=null):tap(cur.x-cam.x,cur.y-cam.y);
+const B=()=>{if(inside!==null)inside=null;else erase(cur.x,cur.y)};
+function cycle(d){const l=Object.keys(ITEMS).filter(k=>ITEMS[k].lv<=level());item=l[(l.indexOf(item)+d+l.length)%l.length];mode='construir';ui()}
+onkeydown=e=>{const m={ArrowUp:()=>move(0,-1),ArrowDown:()=>move(0,1),ArrowLeft:()=>move(-1,0),ArrowRight:()=>move(1,0),Enter:A,Backspace:B,q:()=>cycle(-1),e:()=>cycle(1)}[e.key];if(m){e.preventDefault();m();draw()}};
+
+function btn(parent,text,fn,on,off){const b=document.createElement('button');b.textContent=text;if(on)b.className='on';b.disabled=!!off;b.onclick=()=>{fn();draw()};document.getElementById(parent).append(b)}
+function ui(){
+ ['modes','items','pad'].forEach(i=>document.getElementById(i).textContent='');
+ const l=level();
+ document.getElementById('hud').textContent=`Nivel ${l} · ${S.xp} exp${l<3?' / '+NEED[l]:''} · Día ${S.day}`;
+ [['mirar','👆 Mirar'],['construir','🔨 Construir'],['borrar','🧽 Borrar']].forEach(([k,t])=>btn('modes',t,()=>{mode=k;inside=null;ui()},mode===k));
+ btn('modes','↩ Deshacer',undo);
+ if(mode==='construir')Object.entries(ITEMS).forEach(([k,v])=>btn('items',v.lv>l?`🔒 ${v.n}`:v.n,()=>{item=k;ui()},item===k,v.lv>l));
+ [['◀',()=>move(-1,0)],['▲',()=>move(0,-1)],['▼',()=>move(0,1)],['▶',()=>move(1,0)],['A',A],['B',B],['+100 exp (prueba)',()=>gain(100,'botón de prueba')],['Reiniciar',()=>{S=fresh();history=[];inside=null;cam={x:2,y:2};save();say('Isla nueva.');ui()}]].forEach(([t,f])=>btn('pad',t,f));
+}
+ui();draw();say('Toca una casa para entrar. Toca a un vecino con "!" para ayudarlo.');
+setInterval(()=>{step();draw();document.getElementById('hud').textContent=`Nivel ${level()} · ${S.xp} exp${level()<3?' / '+NEED[level()]:''} · Día ${S.day}`},700);
+</script>
+</body>
+</html>
