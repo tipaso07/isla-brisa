@@ -96,7 +96,16 @@ function building([id, kind, ox, oy]) {
   const it = ITEMS.find(i => i[3] === kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
   const image = spriteOf(id, kind);
   if (image) { // standing on the bottom edge of its cells, centred
-    ctx.drawImage(image, x + it[4] * T / 2 - image.width, y + it[5] * T - image.height * 2, image.width * 2, image.height * 2);
+    const left = x + it[4] * T / 2 - image.width, top = y + it[5] * T - image.height * 2;
+    // See-through while someone walks behind it.
+    const behind = state.people.some(p => {
+      if (p.inside >= 0 || p.away || p.y >= oy + it[5]) return false;
+      const px = (p.x - cam.x) * T, py = (p.y - cam.y) * T;
+      return px + 28 > left && px + 4 < left + image.width * 2 && py + T > top && py - 24 < top + image.height * 2;
+    });
+    ctx.globalAlpha = behind ? 0.45 : 1;
+    ctx.drawImage(image, left, top, image.width * 2, image.height * 2);
+    ctx.globalAlpha = 1;
     return;
   }
   if (kind === 0) { rect(x + 13, y + 18, 6, 12, '#7a4f2c'); rect(x + 4, y + 3, 24, 19, '#2f7d46'); }
