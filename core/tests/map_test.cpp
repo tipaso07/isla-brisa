@@ -45,7 +45,7 @@ static void connectivity() {
     Map m;
     CHECK(m.place({2, 2}, Kind::House) == Result::Ok);
     const Point door = Map::door(m.objects()[0]);
-    CHECK((door == Point{4, 7}));
+    CHECK((door == Point{5, 7}));
     CHECK(m.place(door, Kind::Tree) == Result::WouldIsolate);
     CHECK(m.paint(door, Tile::Water) == Result::WouldIsolate);
     CHECK(m.tile(door) == Tile::Grass);

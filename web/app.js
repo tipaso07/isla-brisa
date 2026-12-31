@@ -6,7 +6,7 @@ const GROUPS = [['Tranqui', '#3f9d5a'], ['Chispa', '#e8b51e'], ['Líder', '#d948
 const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigos', 'pareja'];
 const ITEMS = [ // [name, level, tile, kind, width, height, colour]
   ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
-  ['Árbol', 1, null, 0, 2, 3], ['Banca', 1, null, 1, 2, 2], ['Casa', 1, null, 2, 4, 5, '#d9644a'],
+  ['Árbol', 1, null, 0, 2, 3], ['Banca', 1, null, 1, 2, 2], ['Casa', 1, null, 2, 5, 5, '#d9644a'],
   ['Tienda', 1, null, 3, 5, 5, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 3], ['Café', 3, null, 5, 6, 9, '#9b6a45'],
   ['Taller', 3, null, 6, 4, 4, '#7a67b8']];
 const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',

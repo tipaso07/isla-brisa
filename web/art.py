@@ -75,6 +75,24 @@ def room(wall, floor, furniture):
     return picture
 
 
+def house(floor, roof):
+    """A house built from the same modular pieces as the shop: tiled roof over a facade."""
+    wall = single('Floor_Modular_Building', f'Ground_Floor_Condo_{floor}')
+    top = single('Floor_Modular_Building', f'Roof_{roof}')
+    if wall is None or top is None:
+        return None
+    wall, top = wall.crop(wall.getbbox()), top.crop(top.getbbox())
+    picture = Image.new('RGBA', (80, 80))
+    x = 0  # window, door and corner, without the plain wall in between
+    for left, right in ((0, 38), (42, 70), (98, 112)):
+        picture.paste(wall.crop((left, 0, right, 48)), (x, 32))
+        x += right - left
+    for y, (upper, lower) in ((0, (22, 38)), (16, (80, 96))):
+        picture.paste(top.crop((0, upper, 40, lower)), (0, y))
+        picture.paste(top.crop((top.width - 40, upper, top.width, lower)), (40, y))
+    return picture
+
+
 def collect():
     art = {}
 
@@ -94,9 +112,8 @@ def collect():
     add('tree', single('City_Props', 'Tree_1'))
     add('bench', single('City_Props', 'Bench_1'))
     add('fountain', single('City_Props', 'Fountain_1'))
-    add('house0', single('Villas', 'Toy_House_4'))
-    add('house1', single('Villas', 'Toy_House_6'))
-    add('house2', single('Villas', 'Toy_House_2'))
+    for i, (floor, roof) in enumerate(((4, 2), (8, 4), (12, 6))):
+        add(f'house{i}', house(floor, roof), trim=False)
     shop = single('Shopping_Center_and_Markets', 'Market_Small_1')
     if shop is not None:  # shorten the flat roof
         shop = shop.crop(shop.getbbox())

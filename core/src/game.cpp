@@ -7,7 +7,7 @@ Game::Game(std::uint32_t seed) : town_(seed), rng_(seed * 2654435761u | 1u) {
     for (int x = 3; x <= 17; ++x) map_.paint({x, 6}, Tile::Path);
     for (int y = 7; y <= 13; ++y) map_.paint({6, y}, Tile::Path);
     for (int x = 7; x <= 8; ++x) map_.paint({x, 13}, Tile::Path);
-    for (const int x : {1, 8, 15}) map_.place({x, 1}, Kind::House);
+    for (const int x : {1, 8, 14}) map_.place({x, 1}, Kind::House);
     map_.place({7, 8}, Kind::Shop);
     map_.place({14, 8}, Kind::Tree);
     map_.resetProgress();
@@ -252,7 +252,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(4); // format version
+    out.put(5); // format version
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -270,7 +270,7 @@ std::string Game::save() const {
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    in.get(4, 4);
+    in.get(5, 5);
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
