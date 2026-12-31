@@ -1,6 +1,7 @@
 // C interface between the C++ core and web/app.js.
 #include <string>
 
+#include "isla/code.hpp"
 #include "isla/game.hpp"
 
 using namespace isla;
@@ -10,6 +11,7 @@ using namespace isla;
 namespace {
 
 Game* game = nullptr;
+std::vector<Profile> drafts; // characters being written to or read from a code
 char buffer[1 << 16]; // shared text buffer, both directions
 
 const char* reply(const std::string& text) {
@@ -40,6 +42,30 @@ API(isla_new) void isla_new(unsigned seed) {
 API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo) {
     return game->addCharacter({buffer, {energy, talk, expression, decision},
                                static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo)});
+}
+API(isla_travel) int isla_travel(int id) { return game->travel(id); }
+// The dish name is read from the buffer.
+API(isla_invent) int isla_invent(int first, int second) { return game->invent(buffer, first, second); }
+API(isla_draft_clear) void isla_draft_clear() { drafts.clear(); }
+API(isla_draft_add) void isla_draft_add(int energy, int talk, int expression, int decision, int gender, int openTo) {
+    drafts.push_back({buffer, {energy, talk, expression, decision},
+                      static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo)});
+}
+API(isla_encode) const char* isla_encode() { return reply(encodeProfiles(drafts)); }
+// Reads a code from the buffer and returns the characters as JSON, or "" if it is wrong.
+API(isla_decode) const char* isla_decode() {
+    std::vector<Profile> found;
+    if (!decodeProfiles(buffer, found)) return reply("");
+    std::string s = "[";
+    for (const Profile& p : found) {
+        if (s.back() != '[') s += ',';
+        s += "{\"name\":";
+        quote(s, p.name);
+        s += ",\"values\":[" + num(p.personality.energy) + "," + num(p.personality.talk) + "," +
+             num(p.personality.expression) + "," + num(p.personality.decision) + "," +
+             num(static_cast<int>(p.gender)) + "," + num(p.openTo) + "]}";
+    }
+    return reply(s + "]");
 }
 API(isla_tick) void isla_tick() { game->tick(); }
 API(isla_catch_up) void isla_catch_up(int hours) { game->catchUp(hours); }
@@ -81,7 +107,12 @@ API(isla_state) const char* isla_state() {
         quote(s, c.profile.name);
         s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
              ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
-             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + "}";
+             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + "}";
+    }
+    s += "],\"recipes\":[";
+    for (const Recipe& r : t.recipes()) {
+        if (s.back() != '[') s += ',';
+        quote(s, r.name);
     }
     s += "],\"pairs\":[";
     for (int i = 0; i < t.size(); ++i) {

@@ -16,20 +16,29 @@ button.on{background:#ffc94d}button:disabled{opacity:.4}
 fieldset{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #6f95a5;display:flex;flex-direction:column;gap:6px}
 fieldset>label{display:flex;justify-content:space-between;gap:8px}
 input[type=range]{width:60%}
+#screen{position:relative;width:100%}canvas{display:block}
+#who{position:absolute;right:6px;bottom:6px}
+#list{position:absolute;right:6px;bottom:48px;max-height:calc(100% - 56px);overflow:auto;display:flex;flex-direction:column;gap:4px;background:#17323fee;padding:6px;border-radius:10px}
+#list button{padding:6px 9px;text-align:left}
+textarea{width:100%;box-sizing:border-box;border-radius:8px}
 #msg{color:#ffe9a8;text-align:center}#news,#info{font-size:12px;text-align:center}
 </style>
 </head>
 <body>
 <div id="msg" aria-live="polite"></div>
-<div id="create" hidden><b>Crea tus 3 personajes</b><div id="cards"></div><button id="start">Empezar</button></div>
+<div id="create" hidden><b>Crea tus 3 personajes</b><div id="cards"></div><textarea id="code" rows="3" placeholder="Código de personajes" aria-label="Código de personajes"></textarea>
+<div class="row"><button id="export">Generar código</button><button id="import">Cargar código</button></div>
+<button id="start">Empezar</button></div>
 <div id="game" hidden>
 <div id="hud"></div>
-<canvas id="c" width="480" height="320"></canvas>
+<div id="screen"><canvas id="c" width="480" height="320"></canvas>
+<div id="list" hidden></div><button id="who">👥</button></div>
 <div id="news"></div>
 <div class="row" id="modes"></div>
 <div class="row" id="items"></div>
 <div id="info"></div>
 <div class="row" id="choices"></div>
+<details><summary>🍳 Crear un plato</summary><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div></details>
 <button id="reset">Reiniciar isla</button>
 </div>
 <script>

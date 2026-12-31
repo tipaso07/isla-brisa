@@ -32,14 +32,14 @@ function newsText([type, a, b]) {
   return [`${n(a)} y ${n(b)} se conocieron`, `${n(a)} y ${n(b)} ya son mejores amigos`, `${n(a)} y ${n(b)} pelearon`,
     `${n(a)} y ${n(b)} se amistaron`, `${n(a)} quiere declararse a ${n(b)}`, `${n(b)} no correspondió a ${n(a)}`,
     `${n(a)} y ${n(b)} son pareja`, `${n(a)} y ${n(b)} están en crisis`, `${n(a)} y ${n(b)} terminaron`,
-    `${n(a)} tiene una preocupación`][type];
+    `${n(a)} tiene una preocupación`, `${n(a)} se fue de viaje`, `${n(a)} volvió de su viaje`][type];
 }
 function refresh() {
   state = JSON.parse(read(api.isla_state()));
   state.news.forEach(e => log.unshift(newsText(e)));
   log = log.slice(0, 6);
   $('news').textContent = log.join(' · ');
-  draw(); hud(); panel();
+  draw(); hud(); panel(); list();
 }
 function hud() {
   const need = [200, 600][state.level - 1];
@@ -65,6 +65,20 @@ function building([, kind, ox, oy]) {
     rect(x + 10, y + 36, 18, 14, '#9fd8f0'); rect(x + 68, y + 36, 18, 14, '#9fd8f0'); label(it[0], x + 48, y + 18, '#fff');
   }
 }
+function bubble(x, y, p) {
+  rect(x, y, 24, 22, '#fff'); rect(x + 9, y + 22, 6, 4, '#fff');
+  rect(x + 5, y + 5, 14, 13, '#e9b991'); rect(x + 5, y + 3, 14, 5, GROUPS[p.group][1]); rect(x + 8, y + 11, 2, 3, '#222'); rect(x + 14, y + 11, 2, 3, '#222');
+}
+// One balloon over a building for each character inside it.
+function balloons() {
+  const out = [];
+  state.objects.forEach(([id, kind, ox, oy]) => {
+    const it = ITEMS.find(i => i[3] === kind);
+    state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id).forEach((e, i, all) => out.push({
+      house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 13 + i * 26, y: Math.max(0, (oy - cam.y) * T - 24) }));
+  });
+  return out;
+}
 function draw() {
   const house = state.objects.find(o => o[0] === inside);
   if (!house) inside = -1;
@@ -84,8 +98,9 @@ function draw() {
     if (tile === 2) rect(i * T + 6, j * T + 12, 12, 2, '#9fd4f2');
   }
   state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
-    .concat(state.people.filter(p => p.inside < 0).map(p => ({ y: p.y + 1, paint: () => person((p.x - cam.x) * T, (p.y - cam.y) * T, p) })))
+    .concat(state.people.filter(p => p.inside < 0 && !p.away).map(p => ({ y: p.y + 1, paint: () => person((p.x - cam.x) * T, (p.y - cam.y) * T, p) })))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
+  balloons().forEach(b => bubble(b.x, b.y, b.p));
 }
 
 function button(parent, text, action, on, off) {
@@ -94,11 +109,29 @@ function button(parent, text, action, on, off) {
   b.onclick = () => { action(); save(); refresh(); };
   parent.append(b);
 }
+function goTo(i) {
+  const p = state.people[i];
+  selected = i; mode = 'mirar'; listOpen = false;
+  if (p.away) { inside = -1; say(`${p.name} está de viaje.`); }
+  else if (p.inside >= 0) inside = p.inside;
+  else { inside = -1; cam = { x: p.x - 7, y: p.y - 5 }; }
+}
+let listOpen = false, listShown = '';
+function list() {
+  const where = p => p.away ? '✈️ de viaje' : p.inside >= 0 ? '🏠 adentro' : '🌿 afuera';
+  const key = JSON.stringify([listOpen, state.people.map(p => [p.name, where(p)])]);
+  if (key === listShown) return;
+  listShown = key;
+  $('list').textContent = ''; $('list').hidden = !listOpen;
+  state.people.forEach((p, i) => button($('list'), `${p.name} · ${where(p)}`, () => goTo(i)));
+  $('who').textContent = `👥 ${state.people.length} ${listOpen ? '▾' : '▴'}`;
+}
+$('who').onclick = () => { listOpen = !listOpen; list(); };
 let shown = '';
 // Rebuilt only when what it shows changes, so taps are not lost.
 function panel() {
   const p = state.people[selected];
-  const key = JSON.stringify([mode, item, selected, state.level, p && [p.worried, p.hunger >> 3, p.happiness >> 3], state.pairs, state.people.map(x => x.name)]);
+  const key = JSON.stringify([mode, item, selected, state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
   if (key === shown) return;
   shown = key;
   for (const id of ['modes', 'items', 'info', 'choices']) $(id).textContent = '';
@@ -111,8 +144,10 @@ function panel() {
     const bonds = state.pairs.filter(x => x.a === selected || x.b === selected)
       .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
     $('info').textContent = `${p.name} · ${GROUPS[p.group][0]} · hambre ${p.hunger} · ánimo ${p.happiness}. ${bonds.join(' · ')}`;
-    if (p.worried) button($('choices'), 'Escuchar su preocupación', () => api.isla_worry(selected));
-    FOODS.forEach((food, i) => button($('choices'), food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
+    if (p.away) $('info').textContent = `${p.name} está de viaje y volverá en unas horas.`;
+    if (!p.away) button($('choices'), '✈️ Enviar de viaje', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
+    if (p.worried && !p.away) button($('choices'), 'Escuchar su preocupación', () => api.isla_worry(selected));
+    if (!p.away) FOODS.concat(state.recipes).forEach((food, i) => button($('choices'), food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
   }
   state.pairs.forEach(x => {
     const a = state.people[x.a].name, b = state.people[x.b].name;
@@ -129,13 +164,15 @@ function panel() {
   });
 }
 
-function tap(tx, ty) {
+function tap(tx, ty, px, py) {
   if (inside >= 0) { if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1; return refresh(); }
   const x = tx + cam.x, y = ty + cam.y, it = ITEMS[item];
+  const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 24 && py >= b.y && py < b.y + 26);
+  if (hit) { selected = hit.who; inside = hit.house; return refresh(); }
   if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x, y, it[3]) : api.isla_paint(x, y, it[2])]);
   else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
   else {
-    const who = state.people.findIndex(p => p.inside < 0 && p.x === x && (p.y === y || p.y === y + 1));
+    const who = state.people.findIndex(p => p.inside < 0 && !p.away && p.x === x && (p.y === y || p.y === y + 1));
     const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
     selected = who;
     if (who < 0 && house) inside = house[0];
@@ -150,9 +187,41 @@ canvas.onpointermove = e => {
   if (Math.hypot(p.x - drag.x, p.y - drag.y) > 14) drag.moved = true;
   if (drag.moved) { cam.x = drag.cx - Math.round((p.x - drag.x) / T); cam.y = drag.cy - Math.round((p.y - drag.y) / T); draw(); }
 };
-canvas.onpointerup = e => { if (drag && !drag.moved) { const p = point(e); tap(Math.floor(p.x / T), Math.floor(p.y / T)); } drag = null; };
+canvas.onpointerup = e => { if (drag && !drag.moved) { const p = point(e); tap(Math.floor(p.x / T), Math.floor(p.y / T), p.x, p.y); } drag = null; };
 canvas.onpointercancel = () => { drag = null; };
 
+FOODS.forEach((food, i) => { for (const id of ['first', 'second']) $(id).add(new Option(food, i)); });
+$('second').value = 1;
+$('invent').onclick = () => {
+  write($('dish').value.trim());
+  const made = api.isla_invent(+$('first').value, +$('second').value);
+  say(made < 0 ? 'Ponle un nombre corto y usa dos comidas distintas (máximo 8 platos).' : 'Plato creado.');
+  if (made >= 0) $('dish').value = '';
+  save(); refresh();
+};
+function readCard(i) {
+  const v = k => +$(k + i).value;
+  write($('name' + i).value.trim() || `Vecino ${i + 1}`);
+  return [v('energy'), v('talk'), v('expression'), v('decision'), v('gender'),
+    $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2)];
+}
+function exportCode() {
+  api.isla_draft_clear();
+  for (let i = 0; i < 3; i++) api.isla_draft_add(...readCard(i));
+  $('code').value = read(api.isla_encode()); $('code').select();
+  say('Código listo: cópialo del recuadro.');
+}
+function importCode() {
+  write($('code').value.trim());
+  const text = read(api.isla_decode());
+  if (!text) return say('El código no es válido. Revisa que esté completo.');
+  JSON.parse(text).slice(0, 3).forEach(({ name, values }, i) => {
+    $('name' + i).value = name;
+    ['energy', 'talk', 'expression', 'decision', 'gender'].forEach((k, j) => { $(k + i).value = values[j]; });
+    ['f', 'm', 'n'].forEach((k, j) => { $(k + i).checked = !!(values[5] & (1 << j)); });
+  });
+  say('Personajes cargados.');
+}
 function creator() {
   $('create').hidden = false;
   const sliders = [['energy', 'Movimiento'], ['talk', 'Habla'], ['expression', 'Expresión'], ['decision', 'Decisión']];
@@ -164,14 +233,10 @@ function creator() {
       `<div>Romance con: <label><input type="checkbox" id="f${i}">mujeres</label> <label><input type="checkbox" id="m${i}">hombres</label> <label><input type="checkbox" id="n${i}">no binarios</label></div>`;
     $('cards').append(box);
   }
+  $('export').onclick = exportCode; $('import').onclick = importCode;
   $('start').onclick = () => {
     api.isla_new(Date.now() >>> 0);
-    for (let i = 0; i < 3; i++) {
-      const v = k => +$(k + i).value;
-      write($('name' + i).value.trim() || `Vecino ${i + 1}`);
-      api.isla_add(v('energy'), v('talk'), v('expression'), v('decision'), v('gender'),
-        $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2));
-    }
+    for (let i = 0; i < 3; i++) api.isla_add(...readCard(i));
     play(); save();
   };
 }
