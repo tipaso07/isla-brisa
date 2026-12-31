@@ -3,13 +3,23 @@
 namespace isla {
 
 Game::Game(std::uint32_t seed) : town_(seed), rng_(seed * 2654435761u | 1u) {
-    // Three houses on a street, the shop below it.
-    for (int x = 3; x <= 17; ++x) map_.paint({x, 6}, Tile::Path);
-    for (int y = 7; y <= 13; ++y) map_.paint({6, y}, Tile::Path);
-    for (int x = 7; x <= 8; ++x) map_.paint({x, 13}, Tile::Path);
-    for (const int x : {1, 8, 14}) map_.place({x, 1}, Kind::House);
-    map_.place({7, 8}, Kind::Shop);
-    map_.place({14, 8}, Kind::Tree);
+    // Three different homes facing a promenade. Reserve every entrance.
+    for (int x = 4; x <= 19; ++x) map_.paint({x, 6}, Tile::Path);
+    for (int y = 7; y <= 13; ++y) map_.paint({8, y}, Tile::Path);
+    for (int x = 4; x <= 16; ++x) map_.paint({x, 13}, Tile::Path);
+    for (int x = 11; x <= 16; ++x)
+        for (int y = 8; y <= 13; ++y)
+            if (x == 11 || x == 16 || y == 8 || y == 13) map_.paint({x, y}, Tile::Path);
+    for (int y = 7; y <= 8; ++y) map_.paint({13, y}, Tile::Path);
+    for (const int x : {2, 9, 16}) map_.place({x, 1}, Kind::House);
+    map_.place({3, 8}, Kind::Shop);
+    map_.place({13, 9}, Kind::Plaza);
+    for (const int x : {9, 17}) map_.place({x, 10}, Kind::Bench);
+    for (const Point p : {Point{1, 8}, Point{21, 2}, Point{20, 8}, Point{20, 11}}) map_.place(p, Kind::Tree);
+    for (const int y : {0, 15})
+        for (const int x : {0, 1, 22, 23}) map_.paint({x, y}, Tile::Water);
+    for (const int y : {1, 14})
+        for (const int x : {0, 23}) map_.paint({x, y}, Tile::Water);
     map_.resetProgress();
 }
 

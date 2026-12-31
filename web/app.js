@@ -26,7 +26,7 @@ function read(pointer) {
 }
 const say = text => { $('msg').textContent = text; };
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), data: read(api.isla_save()) })); } catch (e) {}
+  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), data: read(api.isla_save()) })); return true; } catch (e) { return false; }
 }
 
 function newsText([type, a, b]) {
@@ -36,13 +36,19 @@ function newsText([type, a, b]) {
     `${n(a)} y ${n(b)} son pareja`, `${n(a)} y ${n(b)} están en crisis`, `${n(a)} y ${n(b)} terminaron`,
     `${n(a)} tiene una preocupación`, `${n(a)} se fue de viaje`, `${n(a)} volvió de su viaje`][type];
 }
-function refresh() {
+// Read the core only on start, a tick or a gameplay action. It also drains news.
+function refresh(advanced = false) {
   state = JSON.parse(read(api.isla_state()));
-  track();
+  track(advanced);
   state.news.forEach(e => log.unshift(newsText(e)));
   log = log.slice(0, 6);
   $('news').textContent = log.join(' · ');
-  draw(); hud(); panel(); list();
+  hud(); renderView();
+}
+
+// Opening a panel never starts a movement, consumes news or writes to storage.
+function renderView() {
+  draw(); panel(); list();
 }
 function hud() {
   const need = [200, 600][state.level - 1];
@@ -67,12 +73,15 @@ const STEP = 700; // milliseconds between two game ticks
 let moves = [], tickedAt = 0;
 const FACING = { right: 0, up: 1, left: 2, down: 3 };
 // Remembers where each character came from, to slide and animate the walk.
-function track() {
+function track(advanced) {
   state.people.forEach((p, i) => {
     const m = moves[i] || { x: p.x, y: p.y, facing: 'down' };
+    const outdoors = p.inside < 0 && !p.away;
+    if (!advanced && moves[i] && m.x === p.x && m.y === p.y && m.outdoors === outdoors) return;
     const dx = p.x - m.x, dy = p.y - m.y, near = Math.abs(dx) + Math.abs(dy) === 1;
-    if (dx || dy) m.facing = dx > 0 ? 'right' : dx < 0 ? 'left' : dy < 0 ? 'up' : 'down';
-    moves[i] = { x: p.x, y: p.y, fromX: near ? m.x : p.x, fromY: near ? m.y : p.y, facing: m.facing };
+    const walking = advanced && near && m.outdoors && outdoors;
+    if (walking) m.facing = dx > 0 ? 'right' : dx < 0 ? 'left' : dy < 0 ? 'up' : 'down';
+    moves[i] = { x: p.x, y: p.y, fromX: walking ? m.x : p.x, fromY: walking ? m.y : p.y, outdoors, facing: m.facing };
   });
 }
 function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
@@ -91,7 +100,7 @@ function person(x, y, p, facing = 'down', walking = false) {
   ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.strokeText(p.name.slice(0, 10), x + 16, top);
   label(p.name.slice(0, 10), x + 16, top, '#17323f');
   rect(x + 13, y + 33, 6, 3, GROUPS[p.group][1]); // group colour under the feet
-  if (p.worried) { rect(x + 26, y - 8, 9, 14, '#fff'); label('!', x + 30, y + 3, '#d9483f'); }
+
 }
 const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop'][kind]];
 function building([id, kind, ox, oy]) {
@@ -112,9 +121,47 @@ function building([id, kind, ox, oy]) {
   }
 }
 // Grass cells draw the edge of the dirt or water next to them, quarter by quarter.
+// The sea is visual only. It never occupies a buildable or routable map cell.
+function ocean(tx, ty, x, y) {
+  const dx = Math.max(-tx, tx - state.w + 1, 0);
+  const dy = Math.max(-ty, ty - state.h + 1, 0);
+  const depth = Math.max(dx, dy), seed = Math.abs((tx + 71) * 97 + (ty + 51) * 61);
+  const phase = (Math.floor(performance.now() / 380) + seed) % 8;
+  const wave = Math.min(phase, 8 - phase) * 2;
+  rect(x, y, T, T, depth === 1 ? '#6acdc5' : depth === 2 ? '#43bbcd' : depth === 3 ? '#389fc5' : '#308cbb');
+  if (depth === 1) {
+    const sx = tx < 0 ? -1 : tx >= state.w ? 1 : 0;
+    const sy = ty < 0 ? -1 : ty >= state.h ? 1 : 0;
+    // Sand and surf are on the ocean side, never on an existing path or door.
+    if (!dx || !dy) {
+      const strip = (offset, length, start, thickness, colour) => {
+        if (sy) rect(x + offset, y + (sy < 0 ? T - start - thickness : start), length, thickness, colour);
+        else rect(x + (sx < 0 ? T - start - thickness : start), y + offset, thickness, length, colour);
+      };
+      for (let i = 0; i < T; i += 4) {
+        const w = 5 + ((seed + i / 4) % 5 > 2 ? 2 : 0);
+        strip(i, 4, 0, w, '#f7d990');
+        strip(i, 4, w, 2, '#ffeeb2');
+        strip(i, 4, w + wave / 2 + 2, 2, '#ddfff5');
+      }
+    } else {
+      for (let i = 0; i < 8; i += 2) for (let j = 0; j < 8; j += 2) {
+        const d = i * i + j * j;
+        if (d <= 49) rect(x + (sx < 0 ? T-i-2 : i), y + (sy < 0 ? T-j-2 : j), 2, 2, d < 25 ? '#f7d990' : '#ddfff5');
+      }
+    }
+  }
+  if (seed % 4 === 0) {
+    const left = x + 6 + wave, y0 = y + 13 + seed % 11;
+    rect(left,y0,8,2,'#b5ecea'); rect(left+8,y0-2,5,2,'#daf9f5');
+  } else if (seed % 5 === 0) rect(x+14, y+8+wave, 6, 2, '#84d9df');
+}
+
 function ground(tx, ty, px, py) {
-  const at = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 0 : +state.tiles[y * state.w + x];
+  const at = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 2 : +state.tiles[y * state.w + x];
   const tile = at(tx, ty);
+  if (tile === 2 && (tx < 0 || ty < 0 || tx >= state.w || ty >= state.h))
+    return ocean(tx, ty, px, py);
   if (!art.dirt22) {
     rect(px, py, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
     if (tile === 0) rect(px + 7, py + 10, 3, 5, '#5fa847');
@@ -137,11 +184,22 @@ function ground(tx, ty, px, py) {
     }
   }
 }
+function portrait(c, p, x, y, size) {
+  const sheet = art['person' + p.look];
+  if (sheet) {
+    c.drawImage(sheet, 18 * 16, 40, 16, 16, x, y, size, size);
+    return;
+  }
+  const pixel = (a,b,w,h,colour) => {
+    c.fillStyle=colour; c.fillRect(x+a*size/16, y+b*size/16, w*size/16, h*size/16);
+  };
+  pixel(2,3,12,10,'#683f31');pixel(3,5,10,8,'#edb480');
+  pixel(4,13,8,2,GROUPS[p.group][1]);pixel(2,2,11,4,GROUPS[p.group][1]);
+  pixel(5,8,1,2,'#26363b');pixel(10,8,1,2,'#26363b');
+  pixel(7,11,2,1,'#a55346');
+}
 function bubble(x, y, p) {
-  rect(x, y, 26, 24, '#fff'); rect(x + 10, y + 24, 6, 4, '#fff'); rect(x, y + 22, 26, 2, GROUPS[p.group][1]);
-  const image = art['person' + p.look];
-  if (image) ctx.drawImage(image, 18 * 16, 32 + 8, 16, 16, x + 1, y - 2, 24, 24);
-  else { rect(x + 6, y + 5, 14, 13, '#e9b991'); rect(x + 9, y + 11, 2, 3, '#222'); rect(x + 15, y + 11, 2, 3, '#222'); }
+  portrait(ctx,p, x+1, y, 24);
 }
 // One balloon over a building for each character inside it.
 function balloons() {
@@ -160,11 +218,13 @@ function clampCam() {
   const snap = v => Math.round(v * T * zoom) / (T * zoom);
   cam = { x: snap(fit(cam.x, state.w, viewW())), y: snap(fit(cam.y, state.h, viewH())) };
 }
-function setZoom(step) {
+function setZoom(step, focus = {x: WIDTH / 2, y: HEIGHT / 2}) {
+  if (inside >= 0) return;
   const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + step))];
-  const cx = cam.x + viewW() / 2, cy = cam.y + viewH() / 2;
+  if (next === zoom) return;
+  const shift = (1 / zoom - 1 / next) / T;
+  cam = {x: cam.x + focus.x * shift, y: cam.y + focus.y * shift};
   zoom = next;
-  cam = { x: cx - viewW() / 2, y: cy - viewH() / 2 };
   draw();
 }
 
@@ -231,37 +291,57 @@ function drawRoom(house) {
   people.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
     const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
     const icon = a.moving ? null : night && kind === 2 ? '💤' : mood(i, people) || SPOTS[kind][a.spot][2];
-    person(x, y, p, a.facing, a.moving);
+    paintPerson(i, x, y, a.facing, a.moving);
     if (icon) { rect(x + 4, y - 50, 24, 22, '#fff'); ctx.font = '15px system-ui'; ctx.fillStyle = '#000'; ctx.fillText(icon, x + 16, y - 34); }
   });
 }
+// Use the frame that was actually painted, including z-order. Coordinates are
+// already in camera space; point() and the room/map scale are applied once.
+const visiblePeople = [];
+function paintPerson(i, x, y, facing, walking) {
+  const p = state.people[i];
+  person(x, y, p, facing, walking);
+  visiblePeople.push({ i, x, top: y - (art['person' + p.look] ? T : 0), bottom: y + T });
+}
+function personAt(x, y) {
+  for (let n = visiblePeople.length - 1; n >= 0; --n) {
+    const b = visiblePeople[n];
+    if (x >= b.x && x < b.x + T && y >= b.top && y < b.bottom) return b.i;
+  }
+  return -1;
+}
+
 function draw() {
+  visiblePeople.length = 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   rect(0, 0, WIDTH, HEIGHT, '#17323f');
   const house = state.objects.find(o => o[0] === inside);
   if (!house) inside = -1;
-  $('zoom').hidden = !!house;
   if (house) return drawRoom(house);
   clampCam();
   ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
-  for (let ty = Math.max(0, Math.floor(cam.y)); ty < Math.min(state.h, cam.y + viewH()); ty++)
-    for (let tx = Math.max(0, Math.floor(cam.x)); tx < Math.min(state.w, cam.x + viewW()); tx++)
+  for (let ty = Math.floor(cam.y); ty < cam.y + viewH(); ty++)
+    for (let tx = Math.floor(cam.x); tx < cam.x + viewW(); tx++)
       ground(tx, ty, (tx - cam.x) * T, (ty - cam.y) * T);
-  const t = Math.min(1, (performance.now() - tickedAt) / STEP);
+  const t = Math.max(0, Math.min(1, (performance.now() - tickedAt) / STEP));
   state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
-    .concat(state.people.map((p, i) => ({ p, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, m }) => {
+    .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, i, m }) => {
       const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
-      return { y: y + 1.01, paint: () => person((x - cam.x) * T, (y - cam.y) * T, p, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
+      return { y: y + 1.01, paint: () => paintPerson(i, (x - cam.x) * T, (y - cam.y) * T, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
     }))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
   balloons().forEach(b => bubble(b.x, b.y, b.p));
 }
 
-function button(parent, text, action, on, off) {
+function button(parent, text, action, on, off, viewOnly = false) {
   const b = document.createElement('button');
   b.textContent = text; b.disabled = !!off; if (on) b.className = 'on';
-  b.onclick = () => { action(); save(); refresh(); };
+  b.onclick = () => {
+    action();
+    if (viewOnly) return renderView();
+    save(); refresh();
+  };
   parent.append(b);
 }
 function goTo(i) {
@@ -271,31 +351,92 @@ function goTo(i) {
   else if (p.inside >= 0) inside = p.inside;
   else { inside = -1; cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 }; }
 }
-let listOpen = false, listShown = '';
+let listOpen = false, listShown = '', toolsOpen = false;
+function openTools(open) {
+  toolsOpen = open;
+  if (!open) listOpen = false;
+  $('tools').hidden = !open;
+  $('menu').textContent = open ? '›' : '‹';
+  $('menu').setAttribute('aria-expanded', String(open));
+  list();
+}
+function drawFace(parent, p) {
+  parent.textContent = '';
+  const face = document.createElement('canvas');
+  face.width = face.height = 32;
+  face.className = 'portrait';
+  const pen = face.getContext('2d');
+  pen.imageSmoothingEnabled = false;
+  portrait(pen,p,0,0,32);
+  parent.append(face);
+}
 function list() {
-  const where = p => p.away ? '✈️ de viaje' : p.inside < 0 ? '🌿 afuera' : p.inside === p.home ? '🏠 en su casa' :
-    state.objects.find(o => o[0] === p.inside)?.[1] === 2 ? '🚪 de visita' : '🏬 adentro';
-  const key = JSON.stringify([listOpen, state.people.map(p => [p.name, where(p)])]);
+  const key = JSON.stringify([listOpen,selected,state.people.map(p => [p.name,p.look,p.group])]);
   if (key === listShown) return;
   listShown = key;
-  $('list').textContent = ''; $('list').hidden = !listOpen;
-  state.people.forEach((p, i) => button($('list'), `${p.name} · ${where(p)}`, () => goTo(i)));
-  $('who').textContent = `👥 ${state.people.length} ${listOpen ? '▾' : '▴'}`;
+  const who = $('who'), row = $('list');
+  const current = state.people[selected] || state.people[0];
+  if (current) {
+    drawFace(who,current);
+    who.title = 'Vecinos · ' + current.name;
+  }
+  who.setAttribute('aria-expanded',String(listOpen));
+  row.textContent = ''; row.hidden = !listOpen;
+  if (!listOpen) return;
+  state.people.forEach((p, i) => {
+    const b = document.createElement('button');
+    drawFace(b,p);
+    const name = document.createElement('span');
+    name.textContent = p.name;
+    b.append(name);
+    b.onclick = () => { goTo(i); openTools(false); renderView(); };
+    row.append(b);
+  });
 }
+$('menu').onclick = () => openTools(!toolsOpen);
 $('who').onclick = () => { listOpen = !listOpen; list(); };
+$('store').onclick = () => {
+  if (save()) { say('Partida guardada.'); openTools(false); }
+  else say('No se pudo guardar. Revisa el espacio del navegador y vuelve a intentar.');
+};
+$('pencil').onclick = () => {
+  mode = mode === 'mirar' ? 'construir' : 'mirar';
+  inside = -1;
+  openTools(false); renderView();
+};
+function thought(p) {
+  if (p.away) return '¡Cuánto tendré que contar cuando vuelva!';
+  if (p.worried) return 'Hay algo que me preocupa. ¿Me escuchas?';
+  if (p.hunger >= 60) return 'Me está sonando la barriga…';
+  if (p.happiness < 40) return 'Me vendría bien un poco de compañía.';
+  if (state.hour % 24 >= 22 || state.hour % 24 < 7) return 'Ya me está dando sueño.';
+  if (p.inside >= 0) {
+    const kind = state.objects.find(o => o[0] === p.inside)?.[1];
+    if (kind === 3) return '¿Qué habrá de rico en la tienda?';
+    if (kind === 2 && p.inside !== p.home) return '¡Qué gusto venir de visita!';
+    if (kind === 2 && state.people.some(o => o !== p && o.inside === p.inside && !o.away))
+      return 'Me alegra tener compañía en casa.';
+    if (kind === 2) return 'Qué bien se está en casa.';
+  }
+  return 'Me apetece dar una vuelta por la isla.';
+}
 let shown = '';
 // Rebuilt only when what it shows changes, so taps are not lost.
 function panel() {
   const p = state.people[selected];
-  const key = JSON.stringify([mode, item, selected, state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
+  const key = JSON.stringify([mode, item, selected, p && thought(p), state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
+  $('modes').hidden = mode === 'mirar';
+  $('items').hidden = mode !== 'construir';
   if (key === shown) return;
   shown = key;
   for (const id of ['modes', 'items', 'info', 'choices']) $(id).textContent = '';
   [['mirar', '👆 Mirar'], ['construir', '🔨 Construir'], ['borrar', '🧽 Borrar']].forEach(([k, t]) =>
-    button($('modes'), t, () => { mode = k; inside = -1; }, mode === k));
+    button($('modes'), t, () => { mode = k; inside = -1; }, mode === k, false, true));
   button($('modes'), '↩ Deshacer', () => say(ERRORS[api.isla_undo()] || 'Deshecho.'));
-  if (mode === 'construir') ITEMS.forEach((it, i) =>
-    button($('items'), (it[1] > state.level ? '🔒 ' : '') + it[0], () => { item = i; }, item === i, it[1] > state.level));
+  if (mode === 'construir') ITEMS.forEach((it, i) => {
+    if (it[1] > state.level) return;
+    button($('items'), it[0], () => { item = i; }, item === i, false, true);
+  });
   if (p) {
     const bonds = state.pairs.filter(x => x.a === selected || x.b === selected)
       .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
@@ -305,6 +446,8 @@ function panel() {
     if (p.worried && !p.away) button($('choices'), 'Escuchar su preocupación', () => api.isla_worry(selected));
     if (!p.away) FOODS.concat(state.recipes).forEach((food, i) => button($('choices'), food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
   }
+  $('thought').hidden = !p;
+  if (p) $('thought').textContent = p.name + ': «' + thought(p) + '»';
   state.pairs.forEach(x => {
     const a = state.people[x.a].name, b = state.people[x.b].name;
     if (x.fight) button($('choices'), `🤝 Amistar a ${a} y ${b}`, () => api.isla_reconcile(x.a, x.b));
@@ -321,17 +464,24 @@ function panel() {
 }
 
 function tap(tx, ty, px, py) {
-  if (inside >= 0) { if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1; return refresh(); }
+  if (inside >= 0) {
+    const who = personAt(px, py);
+    if (who >= 0) selected = who;
+    else if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1;
+    return renderView();
+  }
   const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y), it = ITEMS[item];
   const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
-  if (hit) { selected = hit.who; inside = hit.house; return refresh(); }
+  if (hit) { selected = hit.who; inside = hit.house; return renderView(); }
+  if (x < 0 || y < 0 || x >= state.w || y >= state.h) return;
   if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x - ((it[4] - 1) >> 1), y - it[5] + 1, it[3]) : api.isla_paint(x, y, it[2])]);
   else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
   else {
-    const who = state.people.findIndex(p => p.inside < 0 && !p.away && p.x === x && (p.y === y || p.y === y + 1));
+    const who = personAt(px, py);
     const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
     selected = who;
     if (who < 0 && house) inside = house[0];
+    return renderView();
   }
   save(); refresh();
 }
@@ -340,35 +490,79 @@ const fingers = new Map();
 let pinch = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.onpointerdown = e => {
+  if (toolsOpen) { openTools(false); return; }
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, point(e));
-  if (fingers.size === 2) { pinch = spread(); drag = null; }
-  else drag = { ...point(e), cx: cam.x, cy: cam.y, moved: false };
+  if (fingers.size >= 2) { if (fingers.size === 2) pinch = spread(); drag = null; }
+  else drag = { id: e.pointerId, ...point(e), cx: cam.x, cy: cam.y, moved: false };
 };
 canvas.onpointermove = e => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, point(e));
   if (fingers.size === 2 && inside < 0) {
-    const d = spread();
-    if (d > pinch * 1.3 || d < pinch * 0.75) { setZoom(d > pinch ? 1 : -1); pinch = d; }
+    const d = spread(), [a, b] = fingers.values();
+    if (d > pinch * 1.3 || d < pinch * 0.75) { setZoom(d > pinch ? 1 : -1, {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}); pinch = d; }
     return;
   }
-  if (!drag || inside >= 0) return;
+  if (!drag || drag.id !== e.pointerId) return;
   const p = point(e);
   if (Math.hypot(p.x - drag.x, p.y - drag.y) > 24) drag.moved = true;
-  if (drag.moved) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
+  if (drag.moved && inside < 0) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
 };
 canvas.onpointerup = e => {
   fingers.delete(e.pointerId);
-  if (drag && !drag.moved) {
+  if (drag && drag.id === e.pointerId && !drag.moved && !fingers.size) {
     const p = point(e), scale = inside >= 0 ? 2 : zoom, x = p.x / scale, y = p.y / scale;
-    tap(Math.floor(x / T), Math.floor(y / T), x, y);
+    if (p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT &&
+        Math.hypot(p.x - drag.x, p.y - drag.y) <= 24)
+      tap(Math.floor(x / T), Math.floor(y / T), x, y);
   }
   drag = null;
 };
-canvas.onpointercancel = e => { fingers.delete(e.pointerId); drag = null; };
-canvas.onwheel = e => { e.preventDefault(); if (inside < 0) setZoom(e.deltaY < 0 ? 1 : -1); };
-$('closer').onclick = () => setZoom(1);
-$('farther').onclick = () => setZoom(-1);
+canvas.onpointercancel = canvas.onlostpointercapture = e => { fingers.delete(e.pointerId); drag = null; };
+function shortcut(key) {
+  if (key === 'Menu') { openTools(!toolsOpen); return; }
+  if (key === 'Back') {
+    if (listOpen) { listOpen = false; return list(); }
+    if (toolsOpen) { openTools(false); return; }
+    if (mode !== 'mirar') mode = 'mirar';
+    else if (inside >= 0) inside = -1;
+    else selected = -1;
+    return renderView();
+  }
+  if (key === 'Near' || key === 'Far') {
+    if (!listOpen) setZoom(key === 'Near' ? 1 : -1);
+  }
+}
+let padId = '', previous = [];
+function gamepad() {
+  if (document.hidden || !navigator.getGamepads) return;
+  const pad = Array.from(navigator.getGamepads()).find(p => p && p.mapping === 'standard');
+  if (!pad) { padId = ''; previous = []; return; }
+  const next = pad.buttons.map(b => b.pressed || b.value > 0.65);
+  const id = pad.index + '/' + pad.id;
+  if (id === padId) {
+    for (const [n, key] of [[9,'Menu'],[1,'Back'],[6,'Far'],[7,'Near']]) {
+      if (next[n] && !previous[n]) { shortcut(key); break; }
+    }
+  }
+  previous = next; padId = id;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', e => {
+    if (!state || e.repeat || e.target.closest('input,select,textarea,[contenteditable]')) return;
+    if (e.key === 'Escape') shortcut('Back');
+    if (e.key.toLowerCase() === 'm') shortcut('Menu');
+  });
+}
+canvas.onwheel = e => {
+  e.preventDefault();
+  if (e.deltaY) setZoom(e.deltaY < 0 ? 1 : -1, point(e));
+};
+canvas.onkeydown = e => {
+  if (e.key === '+' || e.key === '=' || e.key === '-') {
+    e.preventDefault(); setZoom(e.key === '-' ? -1 : 1);
+  }
+};
 
 FOODS.forEach((food, i) => { for (const id of ['first', 'second']) $(id).add(new Option(food, i)); });
 $('second').value = 1;
@@ -434,8 +628,8 @@ function play() {
   $('create').hidden = true; $('game').hidden = false;
   refresh();
   let ticks = 0;
-  setInterval(() => { api.isla_tick(); tickedAt = performance.now(); refresh(); if (++ticks % 10 === 0) save(); }, STEP);
-  const frame = () => { if (!document.hidden) draw(); requestAnimationFrame(frame); };
+  setInterval(() => { api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
+  const frame = () => { if (!document.hidden) { gamepad(); draw(); } requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
 }
 $('reset').onclick = () => {

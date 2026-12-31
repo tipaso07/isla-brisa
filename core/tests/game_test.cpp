@@ -16,10 +16,17 @@ static int failures = 0;
 int main() {
     Game g(3);
     CHECK(g.map().xp() == 0);
-    CHECK(g.map().objects().size() == 5);
+    CHECK(g.map().objects().size() == 11);
     for (const char* n : {"Uno", "Dos con espacio", "Tres:3"}) CHECK(g.addCharacter({n}) >= 0);
 
     CHECK(g.home(0) != g.home(1) && g.home(1) != g.home(2) && g.home(0) != g.home(2));
+    CHECK(g.map().width() == 24 && g.map().height() == 16);
+    for (const Point door : {Point{5,6}, Point{12,6}, Point{19,6}, Point{4,13}, Point{13,12}}) {
+        std::vector<Point> route;
+        CHECK(g.map().findPath({5,6},door,route));
+    }
+    CHECK(g.map().tile({0,0}) == Tile::Water);
+    CHECK(g.erase({13,9}) == Result::Locked);
     int visits = 0;
     for (int i = 0; i < 20000; ++i) {
         g.tick();

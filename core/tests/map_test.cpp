@@ -16,7 +16,7 @@ static int failures = 0;
 
 static void levels() {
     Map m;
-    CHECK(m.level() == 1 && m.width() == 20 && m.height() == 15);
+    CHECK(m.level() == 1 && m.width() == 24 && m.height() == 16);
     CHECK(m.place({1, 1}, Kind::Cafe) == Result::Locked);
     CHECK(m.paint({1, 1}, Tile::Sand) == Result::Locked);
     m.addXp(-5);
@@ -34,8 +34,8 @@ static void placement() {
     CHECK(m.xp() == kBuildXp);
     CHECK(m.place({3, 3}, Kind::Tree) == Result::Occupied);
     CHECK(m.paint({2, 2}, Tile::Water) == Result::Occupied);
-    CHECK(m.place({19, 0}, Kind::House) == Result::OutOfBounds);
-    CHECK(m.place({5, 10}, Kind::House) == Result::WouldIsolate); // door off map
+    CHECK(m.place({23, 0}, Kind::House) == Result::OutOfBounds);
+    CHECK(m.place({5, 11}, Kind::House) == Result::WouldIsolate); // door off map
     CHECK(m.paint({10, 10}, Tile::Water) == Result::Ok);
     CHECK(m.place({10, 10}, Kind::Tree) == Result::OnWater);
     CHECK(m.place({7, 7}, Kind::Tree, {{{7, 7}}}) == Result::Occupied);

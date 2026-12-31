@@ -14,13 +14,19 @@ constexpr KindInfo kKinds[] = {
     {2, 3, false, 2, 0}, // Fountain
     {6, 9, true, 3, 3},  // Cafe
     {4, 4, true, 3, 2},  // Workshop
+    {2, 3, false, 1, 0}, // Plaza: a landmark, never a shop or a home
+    {1, 1, false, 1, 0}, // Flowers
+    {1, 2, false, 1, 0}, // Lamp
+    {2, 1, false, 1, 0}, // Basket
+    {1, 1, false, 1, 0}, // Postbox
+    {3, 3, false, 1, 0}, // Arbor
 };
 
 struct Size {
     int width;
     int height;
 };
-constexpr Size kSizes[kMaxLevel] = {{20, 15}, {30, 20}, {40, 30}};
+constexpr Size kSizes[kMaxLevel] = {{24, 16}, {30, 20}, {40, 30}};
 constexpr int kLevelXp[kMaxLevel] = {0, 200, 600};
 
 } // namespace
@@ -104,7 +110,7 @@ bool Map::findPath(Point from, Point to, std::vector<Point>& out) const {
 bool Map::connected(const std::vector<Actor>& actors) const {
     std::vector<Point> points;
     for (const Object& o : objects_) {
-        if (info(o.kind).hasDoor) points.push_back(door(o));
+        if (info(o.kind).hasDoor || o.kind == Kind::Plaza || o.kind == Kind::Shop) points.push_back(door(o));
     }
     for (const Actor& a : actors) {
         if (a.inside == kNoObject) points.push_back(a.pos);
@@ -137,7 +143,29 @@ Result Map::paint(Point p, Tile newTile, const std::vector<Actor>& actors) {
     return Result::Ok;
 }
 
+bool Map::unlock(int design, bool gift) {
+    if (design < 0 || design >= 5 || (plans_ & (1 << design))) return false;
+    if (gift) {
+        // At most one free plan per level reached, including skipped levels.
+        if (pending() <= 0) return false;
+        int shown = 0;
+        for (int i = 0; i < design; ++i) if (!(plans_ & (1 << i))) ++shown;
+        if (shown >= 3) return false;
+        ++claimed_;
+    } else {
+        // The last two plans are sold in town. They never consume a pending wish.
+        if (design < 3 || stamps_ < 2) return false;
+        stamps_ -= 2;
+    }
+    plans_ |= (1 << design);
+    return true;
+}
+
 Result Map::place(Point p, Kind kind, const std::vector<Actor>& actors) {
+    if (static_cast<int>(kind) > static_cast<int>(Kind::Arbor)) return Result::Locked;
+    if (kind >= Kind::Flowers && !(plans_ & (1 << (static_cast<int>(kind) - 8)))) return Result::Locked;
+    if (kind == Kind::Plaza)
+        for (const Object& o : objects_) if (o.kind == Kind::Plaza) return Result::Locked;
     const KindInfo& k = info(kind);
     if (level() < k.level) return Result::Locked;
 
@@ -175,10 +203,39 @@ Result Map::place(Point p, Kind kind, const std::vector<Actor>& actors) {
     return Result::Ok;
 }
 
+Result Map::relocate(Point from, Point to, const std::vector<Actor>& actors) {
+    if (!contains(from) || !contains(to)) return Result::OutOfBounds;
+    const Object* source = objectAt(from);
+    if (!source || source->pos == to) return Result::NoChange;
+    if (source->kind == Kind::Plaza) return Result::Locked;
+    const auto& k = info(source->kind);
+    for (int y = 0; y < k.height; ++y) {
+        for (int x = 0; x < k.width; ++x) {
+            Point cell{to.x + x, to.y + y};
+            if (!contains(cell)) return Result::OutOfBounds;
+            if (tile(cell) == Tile::Water) return Result::OnWater;
+            if (objectAt(cell) && objectAt(cell) != source) return Result::Occupied;
+            for (const Actor& a : actors)
+                if (a.inside == kNoObject && a.pos == cell) return Result::Occupied;
+        }
+    }
+    Snapshot before = snapshot();
+    for (Object& o : objects_) if (o.id == source->id) o.pos = to;
+    if (!connected(actors)) {
+        objects_ = std::move(before.objects);
+        return Result::WouldIsolate;
+    }
+    remember(std::move(before));
+    for (int y = 0; y < k.height; ++y)
+        for (int x = 0; x < k.width; ++x) built_[index({to.x+x, to.y+y})] = true;
+    return Result::Ok;
+}
+
 Result Map::erase(Point p, const std::vector<Actor>& actors) {
     if (!contains(p)) return Result::OutOfBounds;
 
     if (const Object* o = objectAt(p)) {
+        if (o->kind == Kind::Plaza) return Result::Locked;
         for (const Actor& a : actors) {
             if (a.inside == o->id) return Result::Occupied;
         }
@@ -231,6 +288,9 @@ void Map::resetProgress() {
 void Map::save(Writer& out) const {
     out.put(xp_);
     out.put(nextId_);
+    out.put(stamps_);
+    out.put(plans_);
+    out.put(claimed_);
     for (const Tile t : tiles_) out.put(static_cast<int>(t));
     for (const bool b : built_) out.put(b);
     out.put(static_cast<long long>(objects_.size()));
@@ -245,6 +305,10 @@ void Map::save(Writer& out) const {
 bool Map::load(Reader& in) {
     xp_ = in.get(0, 1000000);
     nextId_ = in.get(0, 1000000);
+    stamps_ = in.get(0, 9999);
+    plans_ = in.get(0, 31);
+    claimed_ = in.get(0, level() - 1);
+    if (claimed_ > ((plans_ & 1) + ((plans_ >> 1) & 1) + ((plans_ >> 2) & 1))) return false;
     for (Tile& t : tiles_) t = static_cast<Tile>(in.get(0, 3));
     for (bool& b : built_) b = in.get(0, 1) == 1;
     objects_.clear();
@@ -253,12 +317,22 @@ bool Map::load(Reader& in) {
     for (int i = 0; i < count && in.ok(); ++i) {
         Object o;
         o.id = in.get(0, 1000000);
-        o.kind = static_cast<Kind>(in.get(0, 6));
+        o.kind = static_cast<Kind>(in.get(0, static_cast<int>(Kind::Arbor)));
         o.pos.x = in.get(0, kMaxWidth - 1);
         o.pos.y = in.get(0, kMaxHeight - 1);
+        if (!in.ok() || o.id >= nextId_) return false;
+        if (o.kind >= Kind::Flowers && !(plans_ & (1 << (static_cast<int>(o.kind) - 8)))) return false;
+        for (const auto& old : objects_)
+            if (old.id == o.id || (old.kind == Kind::Plaza && o.kind == Kind::Plaza)) return false;
+        const auto& k = info(o.kind);
+        for (int y = 0; y < k.height; ++y)
+            for (int x = 0; x < k.width; ++x) {
+                const Point c{o.pos.x + x, o.pos.y + y};
+                if (!contains(c) || tile(c) == Tile::Water || objectAt(c)) return false;
+            }
         objects_.push_back(o);
     }
-    return in.ok();
+    return in.ok() && connected({});
 }
 
 } // namespace isla

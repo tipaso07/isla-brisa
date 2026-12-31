@@ -16,7 +16,7 @@ constexpr int kBuildXp = 20;
 constexpr std::size_t kUndoLimit = 20;
 
 enum class Tile : std::uint8_t { Grass, Path, Water, Sand };
-enum class Kind : std::uint8_t { Tree, Bench, House, Shop, Fountain, Cafe, Workshop };
+enum class Kind : std::uint8_t { Tree, Bench, House, Shop, Fountain, Cafe, Workshop, Plaza, Flowers, Lamp, Basket, Postbox, Arbor };
 
 enum class Result : std::uint8_t {
     Ok,
@@ -68,6 +68,13 @@ public:
     void resetProgress(); // after laying out the starting island
     void save(Writer& out) const;
     bool load(Reader& in);
+    // Plans, XP and gifts are permanent; undo only rewinds the layout.
+    int stamps() const { return stamps_; }
+    int unlocked() const { return plans_; }
+    int pending() const { return level() - 1 - claimed_; }
+    void earnStamp() { if (stamps_ < 9999) ++stamps_; }
+    bool unlock(int design, bool gift);
+    Result relocate(Point from, Point to, const std::vector<Actor>& actors = {});
     int width() const;
     int height() const;
 
@@ -104,6 +111,7 @@ private:
     std::vector<Snapshot> history_;
     // Cells that have already held an object; they give no more XP.
     std::array<bool, kMaxWidth * kMaxHeight> built_;
+    int stamps_ = 0, plans_ = 0, claimed_ = 0;
     int xp_ = 0;
     int nextId_ = 0;
 };
