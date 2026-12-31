@@ -1,0 +1,292 @@
+#include "isla/town.hpp"
+
+#include <algorithm>
+
+namespace isla {
+namespace {
+
+constexpr int kChatXp = 5;
+constexpr int kMealXp = 5;
+constexpr int kWorryXp = 15;
+constexpr int kMilestoneXp = 50;
+
+int clamp(int v, int low, int high) { return std::max(low, std::min(v, high)); }
+
+bool validSlider(int v) { return v >= 1 && v <= 8; }
+
+} // namespace
+
+Group groupOf(const Personality& p) {
+    const bool social = p.talk + p.expression >= 9;
+    const bool driven = p.energy + p.decision >= 9;
+    if (driven) return social ? Group::Spark : Group::Leader;
+    return social ? Group::Calm : Group::Dreamer;
+}
+
+Town::Town(std::uint32_t seed) : rng_(seed ? seed : 1) { people_.reserve(kMaxCharacters); }
+
+int Town::random(int n) {
+    // xorshift32: same seed, same story, on the board and on the web.
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return static_cast<int>(rng_ % static_cast<std::uint32_t>(n));
+}
+
+int Town::add(const Profile& profile) {
+    const Personality& p = profile.personality;
+    if (size() >= kMaxCharacters || profile.name.empty() || !validSlider(p.energy) ||
+        !validSlider(p.talk) || !validSlider(p.expression) || !validSlider(p.decision)) {
+        return -1;
+    }
+    Character c;
+    c.profile = profile;
+    for (int& t : c.taste) t = random(3) - 1;
+    const int favorite = random(kFoodCount);
+    const int hated = (favorite + 1 + random(kFoodCount - 1)) % kFoodCount;
+    c.taste[favorite] = 2;
+    c.taste[hated] = -2;
+    people_.push_back(c);
+    return size() - 1;
+}
+
+bool Town::valid(int a, int b) const { return valid(a) && valid(b) && a != b; }
+
+Town::Pair& Town::pair(int a, int b) {
+    return pairs_[std::min(a, b) * kMaxCharacters + std::max(a, b)];
+}
+const Town::Pair& Town::pair(int a, int b) const {
+    return pairs_[std::min(a, b) * kMaxCharacters + std::max(a, b)];
+}
+
+int Town::friendship(int a, int b) const { return valid(a, b) ? link(a, b).friendship : 0; }
+int Town::romance(int a, int b) const { return valid(a, b) ? link(a, b).romance : 0; }
+bool Town::fighting(int a, int b) const { return valid(a, b) && pair(a, b).fighting; }
+
+int Town::partner(int id) const {
+    for (int other = 0; other < size(); ++other) {
+        if (valid(id, other) && pair(id, other).couple) return other;
+    }
+    return -1;
+}
+
+Bond Town::bond(int a, int b) const {
+    if (!valid(a, b) || !pair(a, b).met) return Bond::Strangers;
+    if (pair(a, b).couple) return Bond::Couple;
+    const int low = std::min(link(a, b).friendship, link(b, a).friendship);
+    if (low <= -30) return Bond::Enemies;
+    if (low >= 70) return Bond::BestFriends;
+    if (low >= 30) return Bond::Friends;
+    return Bond::Acquaintances;
+}
+
+Want Town::want(int id) const {
+    if (!valid(id)) return Want::Wander;
+    const Character& c = people_[id];
+    if (c.hunger >= 60) return Want::Eat;
+    if (c.happiness < 40) return Want::Company;
+    const int clock = hour_ % 24;
+    return clock >= 22 || clock < 7 ? Want::Rest : Want::Wander;
+}
+
+bool Town::attracted(int from, int to) const {
+    return (people_[from].profile.openTo & bit(people_[to].profile.gender)) != 0;
+}
+
+void Town::news(EventType type, int a, int b) { news_.push_back({type, a, b, hour_}); }
+
+void Town::checkMilestones(int a, int b) {
+    Pair& p = pair(a, b);
+    if (!p.paidBest && bond(a, b) == Bond::BestFriends) {
+        p.paidBest = true;
+        xp_ += kMilestoneXp;
+        news(EventType::BestFriends, a, b);
+    }
+    if (p.couple && !p.breakup &&
+        std::min(link(a, b).friendship, link(b, a).friendship) <= 0) {
+        p.breakup = true;
+        news(EventType::BreakupRisk, a, b);
+    }
+}
+
+bool Town::chat(int a, int b) {
+    if (!valid(a, b)) return false;
+    Pair& p = pair(a, b);
+    if (p.fighting || p.chatsToday >= kChatsPerDay) return false;
+    ++p.chatsToday;
+    if (!p.met) {
+        p.met = true;
+        news(EventType::Met, a, b);
+    }
+    const bool alike = groupOf(people_[a].profile.personality) ==
+                       groupOf(people_[b].profile.personality);
+    xp_ += kChatXp;
+
+    if (random(100) < (alike ? 5 : 12)) {
+        link(a, b).friendship = clamp(link(a, b).friendship - 15, -100, 100);
+        link(b, a).friendship = clamp(link(b, a).friendship - 15, -100, 100);
+        p.fighting = true;
+        news(EventType::Fight, a, b);
+        checkMilestones(a, b);
+        return true;
+    }
+
+    for (const auto& side : {std::array<int, 2>{a, b}, std::array<int, 2>{b, a}}) {
+        const int from = side[0];
+        const int to = side[1];
+        Link& l = link(from, to);
+        l.friendship = clamp(l.friendship + (alike ? 8 : 5) + random(4), -100, 100);
+        people_[from].happiness = clamp(people_[from].happiness + 3, 0, 100);
+
+        const bool single = partner(from) < 0 && partner(to) < 0;
+        if (single && l.friendship >= 30 && attracted(from, to) && attracted(to, from)) {
+            l.romance = clamp(l.romance + random(10), 0, 100);
+            if (!l.confessing && !link(to, from).confessing && l.romance >= 50 &&
+                l.friendship >= 40) {
+                l.confessing = true;
+                news(EventType::Confession, from, to);
+            }
+        }
+    }
+    checkMilestones(a, b);
+    return true;
+}
+
+bool Town::feed(int id, int food) {
+    if (!valid(id) || food < 0 || food >= kFoodCount) return false;
+    Character& c = people_[id];
+    if (c.mealsToday >= kMealsPerDay) return false;
+    ++c.mealsToday;
+    c.hunger = clamp(c.hunger - 35, 0, 100);
+    c.happiness = clamp(c.happiness + 8 * c.taste[food], 0, 100);
+    xp_ += kMealXp;
+    return true;
+}
+
+bool Town::solveWorry(int id) {
+    if (!valid(id) || !people_[id].worried) return false;
+    people_[id].worried = false;
+    people_[id].happiness = clamp(people_[id].happiness + 15, 0, 100);
+    xp_ += kWorryXp;
+    return true;
+}
+
+bool Town::reconcile(int a, int b) {
+    if (!valid(a, b) || !pair(a, b).fighting) return false;
+    pair(a, b).fighting = false;
+    link(a, b).friendship = clamp(link(a, b).friendship + 8, -100, 100);
+    link(b, a).friendship = clamp(link(b, a).friendship + 8, -100, 100);
+    news(EventType::MadeUp, a, b);
+    return true;
+}
+
+bool Town::confessionPending(int a, int b) const { return valid(a, b) && link(a, b).confessing; }
+
+bool Town::answerConfession(int a, int b, bool encourage) {
+    if (!confessionPending(a, b)) return false;
+    link(a, b).confessing = false;
+    if (!encourage) {
+        link(a, b).romance /= 2;
+        return true;
+    }
+    const bool accepted = link(b, a).romance >= 30 && partner(a) < 0 && partner(b) < 0 &&
+                          !pair(a, b).fighting;
+    if (!accepted) {
+        link(a, b).romance /= 2;
+        people_[a].happiness = clamp(people_[a].happiness - 20, 0, 100);
+        news(EventType::Rejected, a, b);
+        return true;
+    }
+    Pair& p = pair(a, b);
+    p.couple = true;
+    // Any other pending confession involving either of them is dropped.
+    for (int other = 0; other < size(); ++other) {
+        link(a, other).confessing = link(other, a).confessing = false;
+        link(b, other).confessing = link(other, b).confessing = false;
+    }
+    if (!p.paidCouple) {
+        p.paidCouple = true;
+        xp_ += kMilestoneXp;
+    }
+    news(EventType::Couple, a, b);
+    return true;
+}
+
+bool Town::breakupPending(int a, int b) const { return valid(a, b) && pair(a, b).breakup; }
+
+bool Town::answerBreakup(int a, int b, bool saveCouple) {
+    if (!breakupPending(a, b)) return false;
+    Pair& p = pair(a, b);
+    p.breakup = false;
+    if (saveCouple) {
+        p.fighting = false;
+        link(a, b).friendship = std::max(link(a, b).friendship, 20);
+        link(b, a).friendship = std::max(link(b, a).friendship, 20);
+        news(EventType::MadeUp, a, b);
+    } else {
+        p.couple = false;
+        link(a, b).romance = link(b, a).romance = 0;
+        news(EventType::Breakup, a, b);
+    }
+    return true;
+}
+
+void Town::passHour() {
+    ++hour_;
+    const bool newDay = hour_ % 24 == 0;
+    for (int i = 0; i < size(); ++i) {
+        Character& c = people_[i];
+        c.hunger = clamp(c.hunger + 4, 0, 100);
+        if (c.hunger >= 80) c.happiness = clamp(c.happiness - 1, 0, 100);
+        if (!c.worried && random(100) < 3) {
+            c.worried = true;
+            news(EventType::Worry, i);
+        }
+        if (newDay) c.mealsToday = 0;
+    }
+    if (!newDay) return;
+    for (int a = 0; a < size(); ++a) {
+        for (int b = a + 1; b < size(); ++b) {
+            Pair& p = pair(a, b);
+            p.chatsToday = 0;
+            if (p.fighting) { // unresolved fights keep hurting
+                link(a, b).friendship = clamp(link(a, b).friendship - 5, -100, 100);
+                link(b, a).friendship = clamp(link(b, a).friendship - 5, -100, 100);
+                checkMilestones(a, b);
+            }
+        }
+    }
+}
+
+void Town::catchUp(int hours) {
+    const int xpBefore = xp_;
+    for (int h = 0; h < clamp(hours, 0, kMaxOfflineHours); ++h) {
+        passHour();
+        if (size() > 1 && random(100) < 25) {
+            const int a = random(size());
+            chat(a, (a + 1 + random(size() - 1)) % size());
+        }
+    }
+    // Chats while away earn nothing; milestones still count.
+    int milestones = 0;
+    for (const Event& e : news_) {
+        if (e.type == EventType::BestFriends && e.hour > hour_ - clamp(hours, 0, kMaxOfflineHours)) {
+            ++milestones;
+        }
+    }
+    xp_ = xpBefore + milestones * kMilestoneXp;
+}
+
+int Town::takeXp() {
+    const int xp = xp_;
+    xp_ = 0;
+    return xp;
+}
+
+std::vector<Event> Town::takeNews() {
+    std::vector<Event> out;
+    out.swap(news_);
+    return out;
+}
+
+} // namespace isla

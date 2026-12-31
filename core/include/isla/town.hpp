@@ -1,0 +1,129 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace isla {
+
+constexpr int kMaxCharacters = 12;
+constexpr int kFoodCount = 12;
+constexpr int kChatsPerDay = 3;   // per pair
+constexpr int kMealsPerDay = 3;   // per character
+constexpr int kMaxOfflineHours = 72;
+
+enum class Group : std::uint8_t { Calm, Spark, Leader, Dreamer }; // Tranqui, Chispa, Líder, Soñador
+enum class Gender : std::uint8_t { Female, Male, NonBinary };
+enum class Bond : std::uint8_t { Strangers, Enemies, Acquaintances, Friends, BestFriends, Couple };
+enum class Want : std::uint8_t { Wander, Eat, Company, Rest };
+enum class EventType : std::uint8_t {
+    Met, BestFriends, Fight, MadeUp, Confession, Rejected, Couple, BreakupRisk, Breakup, Worry
+};
+
+constexpr std::uint8_t bit(Gender g) { return static_cast<std::uint8_t>(1u << static_cast<int>(g)); }
+
+// Each slider goes from 1 to 8.
+struct Personality {
+    int energy = 4;
+    int talk = 4;
+    int expression = 4;
+    int decision = 4;
+};
+
+Group groupOf(const Personality& p);
+
+struct Profile {
+    std::string name;
+    Personality personality;
+    Gender gender = Gender::Female;
+    std::uint8_t openTo = 0; // bit() mask; 0 means no romance
+};
+
+struct Character {
+    Profile profile;
+    int hunger = 20;    // 0 full .. 100 starving
+    int happiness = 60; // 0 .. 100
+    bool worried = false;
+    int mealsToday = 0;
+    std::array<int, kFoodCount> taste{}; // -2 hates .. 2 loves
+};
+
+struct Event {
+    EventType type;
+    int a;
+    int b; // -1 when only one character is involved
+    int hour;
+};
+
+class Town {
+public:
+    explicit Town(std::uint32_t seed = 1);
+
+    // Returns the new id, or -1 if the town is full or the profile is invalid.
+    int add(const Profile& profile);
+    int size() const { return static_cast<int>(people_.size()); }
+    const Character& character(int id) const { return people_.at(id); }
+
+    Bond bond(int a, int b) const;
+    int friendship(int from, int to) const; // -100 .. 100, not symmetric
+    int romance(int from, int to) const;    // 0 .. 100
+    int partner(int id) const;              // -1 if single
+    bool fighting(int a, int b) const;
+    Want want(int id) const;
+
+    // The map calls this when two characters are next to each other.
+    bool chat(int a, int b);
+    bool feed(int id, int food);
+    bool solveWorry(int id);
+    bool reconcile(int a, int b);
+
+    // Big moments wait for the player.
+    bool confessionPending(int a, int b) const;
+    bool answerConfession(int a, int b, bool encourage);
+    bool breakupPending(int a, int b) const;
+    bool answerBreakup(int a, int b, bool saveCouple);
+
+    void passHour();
+    void catchUp(int hours); // time away, capped at kMaxOfflineHours
+
+    int hour() const { return hour_; }
+    int takeXp(); // XP earned since the last call
+    std::vector<Event> takeNews();
+
+private:
+    struct Link {
+        int friendship = 0;
+        int romance = 0;
+        bool confessing = false;
+    };
+    struct Pair {
+        bool met = false;
+        bool fighting = false;
+        bool couple = false;
+        bool breakup = false;
+        bool paidBest = false;
+        bool paidCouple = false;
+        int chatsToday = 0;
+    };
+
+    bool valid(int a, int b) const;
+    bool valid(int id) const { return id >= 0 && id < size(); }
+    Link& link(int from, int to) { return links_[from * kMaxCharacters + to]; }
+    const Link& link(int from, int to) const { return links_[from * kMaxCharacters + to]; }
+    Pair& pair(int a, int b);
+    const Pair& pair(int a, int b) const;
+    bool attracted(int from, int to) const;
+    int random(int n); // 0 .. n-1
+    void news(EventType type, int a, int b = -1);
+    void checkMilestones(int a, int b);
+
+    std::vector<Character> people_;
+    std::array<Link, kMaxCharacters * kMaxCharacters> links_{};
+    std::array<Pair, kMaxCharacters * kMaxCharacters> pairs_{};
+    std::vector<Event> news_;
+    std::uint32_t rng_;
+    int hour_ = 0;
+    int xp_ = 0;
+};
+
+} // namespace isla
