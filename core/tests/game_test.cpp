@@ -43,14 +43,26 @@ static void belongings() {
 
     CHECK(restored.town().character(0).tasted == 1);
     CHECK(restored.town().character(1).tasted == (1 | (1 << kFoodCount)));
+    // A v9 resident had an integer age in place of each birth date.
+    auto v9 = saved;
+    v9.replace(0,2,"9");
+    v9.replace(v9.size()-3, 2, "9");
+    for (int i = 0; i < town.size(); ++i) {
+        const auto pos = v9.find(std::to_string(town.character(i).profile.birthDate)+" ");
+        CHECK(pos != std::string::npos);
+        if (pos != std::string::npos) v9.replace(pos, 8, i == 0 ? "35" : "23");
+    }
+    CHECK(restored.setToday(20270714) && restored.load(v9));
+    CHECK(restored.town().character(0).profile.birthDate == 19920101 && restored.town().age(1)==23);
+    CHECK(restored.town().character(0).taste == town.character(0).taste);
     auto v8 = saved;
     // Age, four independently editable layers, three saved foods and a final marker.
     for (int i = 0; i < (5 + kSnackSlots) * town.size() + 1; ++i)
         v8.erase(v8.rfind(' ', v8.size() - 2) + 1);
-    v8[0] = '8';
+    v8.replace(0,2,"8");
     CHECK(restored.load(v8));
     CHECK(restored.town().character(0).tasted == 1 && restored.town().character(0).outfit == 1);
-    CHECK(restored.town().character(0).age == 20 && restored.town().character(0).snacks[0] == -1);
+    CHECK(restored.town().age(0) == 20 && restored.town().character(0).snacks[0] == -1);
     CHECK(restored.town().character(0).face.hair == 2);
     auto v7 = v8;
     for (int i = 0; i <= town.size(); ++i)
@@ -111,22 +123,24 @@ static void profilesAndGifts() {
     CHECK(!g.giftFood(0, 3) && town.portions(3) == 2 && !g.eatGift(1));
     CHECK(town.character(0).hunger == hunger && town.character(0).tasted == 0);
     Profile profile{"Sol", {1, 8, 3, 5}, Gender::NonBinary, 5};
-    std::array<int, kFoodCount> tastes{};
-    tastes[1] = 2; tastes[4] = -2;
+    CHECK(g.setToday(20270101) && restored.setToday(20270101));
+    const auto tastes = town.character(0).taste;
+    profile.birthDate = 19910602;
     Appearance face{5, 2, 9, 0};
     const auto before = g.save();
-    CHECK(!g.editProfile(0, profile, 0, face, tastes));
-    CHECK(!g.editProfile(0, profile, 35, {5, 4, 9, 0}, tastes));
-    tastes[11] = 3;
-    CHECK(!g.editProfile(0, profile, 35, face, tastes));
+    CHECK(!g.editProfile(0, profile, {5, 7, 9, 0}));
+    profile.birthDate = 19910229;
+    CHECK(!g.editProfile(0, profile, face));
+    profile.birthDate = 20270102;
+    CHECK(!g.editProfile(0, profile, face));
     CHECK(g.save() == before);
-    tastes[11] = 0;
-    CHECK(g.editProfile(0, profile, 35, face, tastes));
+    profile.birthDate = 19910602;
+    CHECK(g.editProfile(0, profile, face));
     const auto snapshot = g.save();
     CHECK(restored.load(snapshot));
     const auto& t = restored.town();
     const auto& c = t.character(0);
-    CHECK(c.profile.name == "Sol" && c.age == 35 && c.profile.openTo == 5);
+    CHECK(c.profile.name == "Sol" && t.age(0) == 35 && c.profile.birthDate == 19910602 && c.profile.openTo == 5);
     CHECK(c.profile.gender == Gender::NonBinary && c.profile.personality.talk == 8);
     CHECK(c.face.skin == 5 && c.face.eyes == 2 && c.face.hair == 9 && c.face.color == 0);
     CHECK(c.taste == tastes && c.outfit == 1 && c.wardrobe == 3);
@@ -141,8 +155,8 @@ static void profilesAndGifts() {
     sim.add({"Ana"}); sim.add({"Leo"});
     CHECK(sim.chat(0,1));
     const int score = sim.friendship(0,1);
-    CHECK(sim.editProfile(0, profile, 35, face, tastes));
-    CHECK(sim.friendship(0,1) == score && sim.character(1).age == 20);
+    CHECK(sim.editProfile(0, profile, face));
+    CHECK(sim.friendship(0,1) == score && sim.age(1) == 20);
     CHECK(sim.giftFood(0, 0));
     sim.catchUp(9);
     CHECK(sim.character(0).snacks[0] == 0);
@@ -151,7 +165,51 @@ static void profilesAndGifts() {
     CHECK(sim.character(0).tasted == 1 && sim.portions(0) == 1);
 }
 
+static void birthdaysAndTastes() {
+    CHECK(ageOn(20000712, 20270711) == 26 && ageOn(20000712, 20270712) == 27);
+    CHECK(ageOn(20000229, 20270228) == 26 && ageOn(20000229, 20270301) == 27);
+    CHECK(ageOn(20000229, 20280229) == 28 && ageOn(20000229, 20280228) == 27);
+    CHECK(!validDate(19000229) && validDate(20000229) && !validDate(20000431));
+    CHECK(!validDate(20000012) && !validDate(20001301) && !validDate(20010100));
+    CHECK(ageOn(20270102, 20270101) == -1);
+    Game g(5), other(17);
+    CHECK(g.setToday(20271230) && !g.setToday(20270229));
+    Profile p{"Lua"}; p.birthDate=20271231;
+    CHECK(g.addCharacter(p) == -1);
+    p.birthDate=20051231;
+    CHECK(g.addCharacter(p)==0 && g.town().age(0)==21);
+    CHECK(g.editProfile(0,p,{8,6,25,6}));
+    CHECK(!g.editProfile(0,p,{8,6,26,6}));
+    CHECK(g.editProfile(0,p,{8,6,28,5}));
+    g.catchUp(72); // Simulated hours never advance the real calendar.
+    CHECK(g.town().age(0)==21);
+    CHECK(other.setToday(20271231) && other.load(g.save()));
+    CHECK(other.town().age(0)==22 && other.town().character(0).profile.birthDate==20051231);
+    CHECK(other.town().character(0).face.hair==28 && other.town().character(0).face.color==5);
+
+    int hates=0, dislikes=0, total=0, noHates=0;
+    for (int run=0; run<180; ++run) {
+        Town t(397u*run+1);
+        for (int i=0;i<kMaxCharacters;++i) {
+            CHECK(t.add({"Lia"})==i);
+            bool likes=false, hatesAny=false;
+            for (int v : t.character(i).taste) {
+                likes |= v>0;
+                hatesAny |= v==-2;
+                hates += v==-2;
+                dislikes += v==-1;
+                ++total;
+            }
+            noHates += !hatesAny;
+            CHECK(likes);
+        }
+    }
+    CHECK(noHates>0 && 9*total<hates*100 && hates*100<11*total);
+    CHECK(19*total<dislikes*100 && dislikes*100<21*total);
+}
+
 int main() {
+    birthdaysAndTastes();
     profilesAndGifts();
     visitProfile();
     belongings();

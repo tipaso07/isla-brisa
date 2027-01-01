@@ -28,6 +28,32 @@ Group groupOf(const Personality& p) {
     return social ? Group::Calm : Group::Dreamer;
 }
 
+// Civil dates use YYYYMMDD, independent of the accelerated simulation clock.
+bool validDate(int date) {
+    if (date < 10000101 || date > 99991231) return false;
+    const int y = date / 10000, m = date / 100 % 100, d = date % 100;
+    const bool leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    constexpr int days[] = {0,31,28,31,30,31,30,31,31,30,31,30,31};
+    return m >= 1 && m <= 12 && d >= 1 && d <= days[m] + (m == 2 && leap);
+}
+
+// A Feb 29 resident turns a year older on March 1 in non-leap years.
+int ageOn(int birth, int today) {
+    if (!validDate(birth) || !validDate(today) || birth > today) return -1;
+    return today / 10000 - birth / 10000 - (today % 10000 < birth % 10000);
+}
+
+bool Town::setToday(int date) {
+    if (!validDate(date)) return false;
+    today_ = date;
+    return true;
+}
+
+bool validFace(Appearance face) {
+    return face.skin >= 0 && face.skin < kSkins && face.eyes >= 0 && face.eyes < kEyes &&
+           face.hair >= 0 && face.hair < kHairstyles && face.color >= 0 && face.color < hairColors(face.hair);
+}
+
 Town::Town(std::uint32_t seed) : rng_(seed ? seed : 1) { people_.reserve(kMaxCharacters); stock(true); }
 
 int Town::random(int n) {
@@ -40,19 +66,28 @@ int Town::random(int n) {
 
 int Town::add(const Profile& profile) {
     const Personality& p = profile.personality;
-    if (size() >= kMaxCharacters || profile.name.empty() || !validSlider(p.energy) ||
+    const int birth = profile.birthDate ? profile.birthDate : fromAge(20);
+    const int years = ageOn(birth, today_);
+    if (years < 0 || years > 120 || size() >= kMaxCharacters || profile.name.empty() || !validSlider(p.energy) ||
         !validSlider(p.talk) || !validSlider(p.expression) || !validSlider(p.decision) || profile.look < 0 ||
         profile.look >= kLooks) {
         return -1;
     }
     Character c;
     c.profile = profile;
+    c.profile.birthDate = birth;
     c.face = preset(profile.look);
-    for (int& t : c.taste) t = random(3) - 1;
+    // Pick a favourite uniformly. On the remaining N-1 slots scale the
+    // thresholds by N/(N-1), so each food still has exactly 10% and 20%
+    // marginal chances of "hates" and "dislikes" rather than diluting them.
     const int favorite = random(kFoodCount);
-    const int hated = (favorite + 1 + random(kFoodCount - 1)) % kFoodCount;
-    c.taste[favorite] = 2;
-    c.taste[hated] = -2;
+    constexpr int range = 10 * (kFoodCount - 1);
+    for (int i = 0; i < kFoodCount; ++i) {
+        if (i == favorite) { c.taste[i] = 2; continue; }
+        const int roll = random(range);
+        c.taste[i] = roll < kFoodCount ? -2 : roll < 3*kFoodCount ? -1 :
+                     roll < (range + 3*kFoodCount)/2 ? 0 : 1;
+    }
     people_.push_back(c);
     return size() - 1;
 }
@@ -65,16 +100,14 @@ bool Town::edit(int id, const std::string& name, int look) {
     return true;
 }
 
-bool Town::editProfile(int id, const Profile& profile, int age, Appearance face,
-                       const std::array<int, kFoodCount>& tastes) {
+bool Town::editProfile(int id, const Profile& profile, Appearance face) {
+    const int years = ageOn(profile.birthDate, today_);
     const auto& p = profile.personality;
     if (!valid(id) || profile.name.empty() || profile.name.size() > 48 ||
         profile.name.find_first_not_of(" \t\r\n") == std::string::npos ||
         !validSlider(p.energy) || !validSlider(p.talk) || !validSlider(p.expression) ||
         !validSlider(p.decision) || static_cast<int>(profile.gender) > 2 || profile.openTo > 7 ||
-        age < 1 || age > 120 || face.skin < 0 || face.skin >= 6 || face.eyes < 0 || face.eyes >= 4 ||
-        face.hair < 0 || face.hair >= 10 || face.color < 0 || face.color >= 2) return false;
-    for (int v : tastes) if (v < -2 || v > 2) return false;
+        years < 0 || years > 120 || !validFace(face)) return false;
 
     // Never recreate an islander or overwrite a link, an outfit or a discovery.
     Character& c = people_[id];
@@ -82,9 +115,8 @@ bool Town::editProfile(int id, const Profile& profile, int age, Appearance face,
     c.profile.personality = p;
     c.profile.gender = profile.gender;
     c.profile.openTo = profile.openTo;
-    c.age = age;
+    c.profile.birthDate = profile.birthDate;
     c.face = face;
-    c.taste = tastes;
     return true;
 }
 
@@ -494,11 +526,11 @@ void Town::saveItems(Writer& out) const {
     for (const auto& c : people_) out.put(c.tasted);
     out.put(8); // v8 terminator
     for (const auto& c : people_) {
-        out.put(c.age);
+        out.put(c.profile.birthDate);
         for (int part : {c.face.skin, c.face.eyes, c.face.hair, c.face.color}) out.put(part);
         for (int food : c.snacks) out.put(food);
     }
-    out.put(9);
+    out.put(10);
 }
 
 bool Town::loadItems(Reader& in, int version) {
@@ -521,11 +553,13 @@ bool Town::loadItems(Reader& in, int version) {
     if (version >= 9) {
         const int last = kFoodCount + static_cast<int>(recipes_.size()) - 1;
         for (auto& c : people_) {
-            c.age = static_cast<int>(in.get(1, 120));
-            c.face.skin = static_cast<int>(in.get(0, 5));
-            c.face.eyes = static_cast<int>(in.get(0, 3));
-            c.face.hair = static_cast<int>(in.get(0, 9));
-            c.face.color = static_cast<int>(in.get(0, 1));
+            if (version == 9) c.profile.birthDate = fromAge(static_cast<int>(in.get(1, 120)));
+            else c.profile.birthDate = static_cast<int>(in.get(10000101, 99991231));
+            if (!validDate(c.profile.birthDate)) return false;
+            c.face.skin = static_cast<int>(in.get(0, kSkins-1));
+            c.face.eyes = static_cast<int>(in.get(0, kEyes-1));
+            c.face.hair = static_cast<int>(in.get(0, kHairstyles-1));
+            c.face.color = static_cast<int>(in.get(0, hairColors(c.face.hair)-1));
             bool empty = false;
             for (int& food : c.snacks) {
                 food = static_cast<int>(in.get(-1, last));
@@ -533,7 +567,7 @@ bool Town::loadItems(Reader& in, int version) {
                 empty = food < 0;
             }
         }
-        if (in.get(9, 9) != 9) return false;
+        if (in.get(version, version) != version) return false;
     }
     return in.ok();
 }
@@ -607,6 +641,7 @@ bool Town::load(Reader& in) {
         c.travelled = in.get(0, 1) == 1;
         p.look = in.get(0, kLooks - 1);
         c.face = preset(p.look);
+        c.profile.birthDate = fromAge(20); // v6–8 had no birthday
         for (int& v : c.taste) v = in.get(-2, 2);
         people_.push_back(c);
     }

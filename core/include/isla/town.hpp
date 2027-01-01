@@ -39,15 +39,21 @@ struct Personality {
 
 Group groupOf(const Personality& p);
 
+bool validDate(int date);
+int ageOn(int birth, int today);
+
 struct Profile {
     std::string name;
     Personality personality;
     Gender gender = Gender::Female;
     std::uint8_t openTo = 0; // bit() mask; 0 means no romance
     int look = 0;            // 0 .. kLooks-1
+    int birthDate = 0; // YYYYMMDD; 0 for old creation codes without a date
 };
 
 // Keep v6–8 preset numbers valid, but edit the four sprite layers independently.
+constexpr int kSkins = 9, kEyes = 7, kHairstyles = 29;
+constexpr int hairColors(int cut) { return cut < 26 ? 7 : 6; }
 struct Appearance {
     int skin = 0;
     int eyes = 0;
@@ -60,7 +66,6 @@ constexpr int kSnackSlots = 3;
 
 struct Character {
     Profile profile;
-    int age = 20;
     Appearance face;
     std::array<int, kSnackSlots> snacks{{-1, -1, -1}}; // FIFO; -1 means free
     int outfit = 0;
@@ -99,8 +104,10 @@ public:
     const Character& character(int id) const { return people_.at(id); }
     // Changes name and appearance only; everything else about the character stays.
     bool edit(int id, const std::string& name, int look);
-    bool editProfile(int id, const Profile& profile, int age, Appearance face,
-                     const std::array<int, kFoodCount>& tastes);
+    bool editProfile(int id, const Profile& profile, Appearance face);
+    bool setToday(int date);
+    int today() const { return today_; }
+    int age(int id) const { return ageOn(character(id).profile.birthDate, today_); }
 
     Bond bond(int a, int b) const;
     int friendship(int from, int to) const; // -100 .. 100, not symmetric
@@ -187,6 +194,9 @@ private:
     std::array<int, kFoodCount + kMaxRecipes> pantry_{};
     std::array<int, kGifts> gifts_{};
     void stock(bool initial);
+    // The host sets the local day before creating/loading. Never persist the clock.
+    int today_ = 20000101; // deterministic baseline for clockless clients
+    int fromAge(int years) const { return (today_ / 10000 - years) * 10000 + 101; }
     std::uint32_t rng_;
     int hour_ = 8; // a new island starts in the morning
     int xp_ = 0;

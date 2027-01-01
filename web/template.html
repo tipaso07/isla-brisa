@@ -174,7 +174,7 @@ button,input,select,textarea{font-family:Isla,monospace}
 #editor{position:absolute;inset:0;z-index:6;background:#246665;color:#264041;
   font:normal 3.24cqw/1 Isla,monospace;--rim:.51cqw solid #263e42;--gap:1.25cqw}
 #editor section{height:100%;display:grid;grid-template-rows:8.3cqw 1fr 8.3cqw;gap:1.65cqw;padding:2cqw}
-#editor :is(header,footer,#tastePages){display:flex;align-items:stretch;gap:var(--gap);justify-content:space-between}
+#editor :is(header,footer){display:flex;align-items:stretch;gap:var(--gap);justify-content:space-between}
 #editor :is(button,input){min-width:0;margin:0;background:#fff4ce;color:#263e42;
   border:var(--rim);box-shadow:inset 0 -.7cqw #dfba77,inset 0 .55cqw #fffdf1;
   font:inherit;padding:0 1.8cqw .4cqw;display:flex;align-items:center;justify-content:center}
@@ -196,21 +196,20 @@ button,input,select,textarea{font-family:Isla,monospace}
 #editor small{font-size:2.85cqw}
 #editor footer button{min-width:22cqw}
 #gallery footer{justify-content:center;gap:4cqw}
-#editor :is(#galleryPage,#tastePage){align-self:center}
+#editor #galleryPage{align-self:center}
 #galleryPage{color:#fff4ce}
 #editMessage:not(:empty){position:absolute;bottom:3cqw;left:50%;transform:translateX(-50%);padding:1cqw;
   pointer-events:none;white-space:nowrap;background:#203f46;color:#fff4ce;font-size:2.8cqw}
 #profileTabs button{flex:auto;font-size:3cqw;padding-inline:.6cqw}
 #editMiddle{display:grid;grid-template-columns:26cqw 1fr;border:var(--rim);background:#fffae5;min-height:0}
 #editMiddle .islandPortrait{border-right:var(--rim);gap:2cqw;padding-bottom:2cqw}
-#editMiddle .islandPortrait canvas{width:16.6667cqw}
+#editMiddle .islandPortrait canvas{width:13.3333cqw}
 #draftName{font-size:2.9cqw}
 #editPanel,#editFields{display:flex;flex-direction:column;gap:1cqw;justify-content:center}
 #editPanel{padding:1.2cqw 1.6cqw;min-width:0}
 #editor #nameLine{display:grid;grid-template-columns:30% 1fr;align-items:center}
 #editFields .fieldStep{display:grid;grid-template-columns:1fr 8cqw 20cqw 8cqw;align-items:center;height:8.3cqw}
 #editFields b{display:flex;align-items:center;gap:.8cqw;white-space:nowrap}
-#editFields canvas{width:4.2cqw;height:4.2cqw}
 #editFields output{font-size:2.87cqw;text-align:center}
 #editFields .fieldStep button{height:100%;padding:0}
 #editFields .fieldStep button:after{content:"";width:1.8cqw;height:3.6cqw;background:#29454a;
@@ -219,7 +218,14 @@ button,input,select,textarea{font-family:Isla,monospace}
 #editFields .romanceChoice{height:8.6cqw}
 #editFields .romanceChoice:before{content:'';width:2.4cqw;height:2.4cqw;border:var(--rim);margin-right:1.2cqw;background:#fffdf0}
 #editFields .romanceChoice.on:before{background:#246665}
-#editor #tastePages{height:7cqw;align-items:stretch;font-size:2.9cqw}
+/* Keep the name and all four date/data controls inside the 480 × 320 panel. */
+#nameLine:not([hidden]) + #editFields .fieldStep{height:6.85cqw;grid-template-columns:1fr 7.2cqw 18cqw 7.2cqw}
+#editor #newName{height:7.1cqw}
+#editFields b{font-size:3cqw}
+#draftAge{font-size:2.65cqw;color:#193c3b}
+#cards .createBirth{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:3px}
+#cards .createBirth select{width:auto;min-width:0;padding:2px 3px;font-size:inherit;background:#fff4ce;color:#263e42;border:2px solid #353d3b}
+#cards .createBirth select:focus-visible{outline:2px solid #ef8053}
 #create button,#create input:not([type]),#create input[type=text],#create select,#create textarea{background:#fff3c6;color:#253c42;border:2px solid #353d3b;box-shadow:inset 0 -3px #dcb573}
 #create fieldset{border:2px solid #8fc7b8}
 #create input[type=range]{appearance:none;-webkit-appearance:none;background:transparent;height:16px}
@@ -295,11 +301,11 @@ button,input,select,textarea{font-family:Isla,monospace}
   <section id="profileForm" hidden>
     <header id="profileTabs"></header>
     <div id="editMiddle">
-      <div class="islandPortrait"><canvas id="preview" width="16" height="32"></canvas><b id="draftName"></b></div>
+      <div class="islandPortrait"><canvas id="preview" width="16" height="32"></canvas><b id="draftName"></b><strong id="draftAge" aria-live="polite"></strong></div>
       <div id="editPanel">
         <label id="nameLine">Nombre<input id="newName" type="text" maxlength="12" autocomplete="off"></label>
         <div id="editFields"></div>
-        <div id="tastePages" hidden><button id="prevTastes">Anterior</button><b id="tastePage"></b><button id="nextTastes">Siguiente</button></div>
+
       </div>
     </div>
     <footer><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></footer>

@@ -78,7 +78,28 @@ function newsText([type, a, b]) {
     `${n(a)} tiene una preocupación`, `${n(a)} se fue de viaje`, `${n(a)} volvió de su viaje`][type];
 }
 // Read the core only on start, a tick or a gameplay action. It also drains news.
+// The host supplies the local civil date. The core calculates birthdays
+// independently of elapsed simulation hours, including leap years.
+function localDay(d=new Date()) {
+  return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate();
+}
+let civilDay=0;
+function syncCalendar() {
+  const date=localDay();
+  if (date!==civilDay) {
+    api.isla_today?.(date);
+    civilDay=date;
+  }
+  return date;
+}
+const MONTHS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Setiembre','Octubre','Noviembre','Diciembre'];
+const dateParts = n=>({year:Math.floor(n/10000),month:Math.floor(n/100)%100,day:n%100});
+const dateNumber = d=>d.year*10000+d.month*100+d.day;
+const monthDays = d=>new Date(d.year,d.month,0).getDate();
+const yearsText = n=>n===1?'1 año':n+' años';
+const defaultBirth = ()=> (Math.floor(localDay()/10000)-20)*10000+101;
 function refresh(advanced = false, stored = null) {
+  syncCalendar();
   const wasOverview = state && zoom === overview(state);
   state = JSON.parse(read(api.isla_state()));
   if (stored) restoreView(stored);
@@ -114,9 +135,28 @@ function appearance(p) {
   const n = p.look || 0;
   return p.face || [n % 6, n % 4, Math.floor(n / 2), n % 2];
 }
+// Keep the original two-colour IDs stable in existing sheets and saves.
+function hairKey(cut,color) {
+  return color<2 && cut<10 ? 'hair'+(cut*2+color) : 'hair'+cut+'_'+color;
+}
+const hairTones = cut => cut<26?7:6;
+function setOptions(face) {
+  const base=[6,4,10,2];
+  // A reduced or older local pack must not hide a previously saved option.
+  const count = (max, has) => {
+    let n=0;
+    while(n<max && has(n)) ++n;
+    return n;
+  };
+  const cuts=count(29,i=>art[hairKey(i,0)]);
+  const sizes=[count(9,i=>art['skin'+i]),count(7,i=>art['eyes'+i]),cuts,
+    count(hairTones(face[2]),i=>art[hairKey(face[2],i)])];
+  return sizes.map((n,i)=>Math.max(n,base[i],face[i]+1));
+}
 function sheetOf(p) {
   const [skin, eyes, cut, color] = appearance(p), clothes = p.outfit || 0;
-  const layers = [art['skin'+skin], art['eyes'+eyes], art['outfit'+clothes], art['hair'+(2*cut+color)]];
+  const layers = [art['skin'+skin] || art.skin0, art['eyes'+eyes] || art.eyes0, art['outfit'+clothes],
+                  art[hairKey(cut,color)] || art[hairKey(cut,0)] || art.hair0];
   if (!layers.every(Boolean)) return null;
   const key = [skin, eyes, cut, color, clothes].join(':');
   if (!looks.has(key)) {
@@ -164,9 +204,9 @@ function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
   } else {
     rect(x + 11, y + 17, 10, 11, shirt(p)); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
     const [skin,eyes,hair,color] = appearance(p);
-    const ink = ['#553333','#295165','#3e6631','#261c1e'][eyes];
-    const tone = ['#4a3027','#be7845','#7b5030','#e6b765','#392e44','#953829','#443453','#c88686','#282d37','#8c7053'][color+2*(hair%5)];
-    rect(x+8,y+3,16,15,['#f9caa0','#eeb086','#d18b62','#af6f50','#85513b','#673c30'][skin]);
+    const ink = ['#553333','#295165','#3e6631','#261c1e'][eyes%4];
+    const tone = ['#4a3027','#be7845','#7b5030','#e6b765','#392e44','#953829','#443453','#c88686','#282d37','#8c7053'][(color+2*hair)%10];
+    rect(x+8,y+3,16,15,['#f9caa0','#eeb086','#d18b62','#af6f50','#85513b','#673c30'][skin%6]);
     rect(x+8,y+1,16,5,tone); rect(x+7,y+4,3,3+(hair%5)*2,tone);
     if (hair>=5) rect(x+22,y+3,4,9,tone);
     rect(x+12,y+10,2,3,ink); rect(x+18,y+10,2,3,ink);
@@ -667,9 +707,8 @@ function editIcon() {
 // The resident gallery is separate from a visit. The simulation is paused
 // for the entire transaction. Nothing below mutates the live character.
 let editing = null;
-const PROFILE_TABS = ['Datos','Apariencia','Carácter','Gustos','Romance'];
+const PROFILE_TABS = ['Datos','Apariencia','Carácter','Romance'];
 const TRAITS = ['Movimiento','Habla','Expresión','Decisión'];
-const TASTE_LABELS = ['Detesta','No le gusta','Neutral','Le gusta','Le encanta'];
 const GENDERS = ['Femenino','Masculino','No binario'];
 const MEMBERS_PER_PAGE = 3;
 function residentPortrait(canvas, p) {
@@ -692,7 +731,9 @@ function galleryPage(step=0) {
     c.width=16; c.height=32;
     residentPortrait(c,p);
     const sky=node('span'); sky.className='islandPortrait'; sky.append(c);
-    b.append(sky,node('b',p.name),node('small',(p.age ?? 20)+' años'));
+    const birth = p.birthDate ? dateParts(p.birthDate) : null;
+    const birthday = birth ? ' · '+birth.day+' '+MONTHS[birth.month-1].slice(0,3).toLowerCase() : '';
+    b.append(sky,node('b',p.name),node('small',yearsText(p.age ?? 20)+birthday));
     b.onclick=()=>openEditor(start+k);
     list.append(b);
   });
@@ -711,9 +752,9 @@ function openEditor(id=-1) {
     editing = {id:-1,index};
     galleryPage();
   } else {
-    editing = { id, index, tab:0, foodPage:0, age:p.age ?? 20, gender:p.gender ?? 0,
+    editing = { id, index, tab:0, birth:dateParts(p.birthDate || defaultBirth()), gender:p.gender ?? 0,
       openTo:p.openTo ?? 0, traits:[...(p.traits || [4,4,4,4])],
-      tastes:[...(p.tastes || FOODS.map(()=>0))], face:[...appearance(p)] };
+      face:[...appearance(p)] };
     $('newName').value = p.name;
     $('profileTabs').textContent = '';
     PROFILE_TABS.forEach((label,i)=>{
@@ -741,6 +782,8 @@ function updateDoll() {
   const p=state.people[editing.id];
   residentPortrait($('preview'),{...p,face:editing.face});
   $('draftName').textContent=$('newName').value.trim() || p.name;
+  const age=api.isla_age(dateNumber(editing.birth));
+  $('draftAge').textContent=age<0 || age>120 ? 'Revisa la fecha' : yearsText(age);
 }
 function profileTab(index) {
   const draft=editing;
@@ -751,43 +794,49 @@ function profileTab(index) {
     b.setAttribute('aria-pressed',String(i===index));
   });
   $('nameLine').hidden=index!==0;
-  $('tastePages').hidden=index!==3;
   const fields=$('editFields'); fields.textContent='';
   // Both touch arrows and the D-pad use the same step and keep focus.
-  const stepper = (label, target, key, low, high, describe, icon) => {
+  const stepper = (label, target, key, low, limit, describe, changed) => {
     const row=node('div'), title=node('b',label), value=node('output');
     row.className='fieldStep';
-    if (icon) {title.textContent=''; title.append(icon,node('span',label));}
     const showValue=()=>{value.textContent=describe(target[key]);};
     const arrow=dir=>{
       const b=node('button');
       b.setAttribute('aria-label', label + (dir<0?' anterior':' siguiente'));
       b.className=dir<0?'arrowLeft':'arrowRight';
       b.onclick=()=>{
+        const high=typeof limit==='function'?limit():limit;
         const v=target[key]+dir;
         target[key]=v>high ? low : v<low ? high : v;
+        changed?.();
         showValue();
-        if (target===draft.face) updateDoll();
+        if (target===draft.face || target===draft.birth) updateDoll();
+        if (target===draft.birth) $('editMessage').textContent='';
       };
       return b;
     };
     showValue(); row.append(title,arrow(-1),value,arrow(1)); fields.append(row);
+    return showValue;
   };
   if (index===0) {
-    stepper('Edad',draft,'age',1,120,v=>v+(v===1?' año':' años'));
+    const birth=draft.birth, year=Math.floor(syncCalendar()/10000);
+    const day=stepper('Día de nacimiento',birth,'day',1,()=>monthDays(birth),v=>v);
+    const clampDay=()=>{birth.day=Math.min(birth.day,monthDays(birth)); day();};
+    stepper('Mes',birth,'month',1,12,v=>MONTHS[v-1],clampDay);
+    stepper('Año',birth,'year',Math.min(birth.year,year-121),year,String,clampDay);
     stepper('Género',draft,'gender',0,2,v=>GENDERS[v]);
   } else if (index===1) {
-    ['Piel','Ojos','Peinado','Tono de pelo'].forEach((name,i)=>{
-      const count=[6,4,10,2][i];
-      stepper(name,draft.face,i,0,count-1,v=>(v+1)+' / '+count);
-    });
+    const f=draft.face;
+    const [skins,eyes,cuts]=setOptions(f);
+    const counter=n=>v=>(v+1)+' / '+n;
+    stepper('Piel',f,0,0,skins-1,counter(skins));
+    stepper('Ojos',f,1,0,eyes-1,counter(eyes));
+    const colours=()=>setOptions(f)[3];
+    const tone=()=>{f[3]=Math.min(f[3],hairTones(f[2])-1);showTone();};
+    stepper('Peinado',f,2,0,cuts-1,counter(cuts),tone);
+    const showTone=stepper('Tono de pelo',f,3,0,()=>colours()-1,v=>counter(colours())(v));
   } else if (index===2) {
     TRAITS.forEach((name,i)=>stepper(name,draft.traits,i,1,8,v=>v+' / 8'));
-  } else if (index===3) {
-    const first=draft.foodPage*4;
-    FOODS.slice(first,first+4).forEach((name,i)=>
-      stepper(name,draft.tastes,first+i,-2,2,v=>TASTE_LABELS[v+2],foodIcon(first+i)));
-    $('tastePage').textContent=(draft.foodPage+1)+' / '+Math.ceil(FOODS.length/4);
   } else {
     fields.append(node('strong','¿Quién le atrae?'));
     ['Mujeres','Hombres','Personas no binarias'].forEach((label,i)=>{
@@ -804,22 +853,18 @@ function profileTab(index) {
   }
   updateDoll();
 }
-function turnTastes(dir) {
-  const n=Math.ceil(FOODS.length/4);
-  editing.foodPage=(editing.foodPage+dir+n)%n;
-  profileTab(3);
-}
 $('prevGallery').onclick=()=>galleryPage(-1);
 $('nextGallery').onclick=()=>galleryPage(1);
-$('prevTastes').onclick=()=>turnTastes(-1);
-$('nextTastes').onclick=()=>turnTastes(1);
 $('newName').oninput=updateDoll;
 $('closeGallery').onclick=$('cancelEdit').onclick=exitProfile;
 $('applyEdit').onclick=()=>{
   const d=editing, name=$('newName').value.trim();
   if (!d || d.id<0) return;
   if (!name || /[\r\n]/.test(name)) {profileTab(0);$('editMessage').textContent='Escribe un nombre.';return;}
-  const values=[...d.traits,d.gender,d.openTo,d.age,...d.face,...d.tastes];
+  syncCalendar();
+  const birth=dateNumber(d.birth), age=api.isla_age(birth);
+  if (age<0 || age>120) {profileTab(0);$('editMessage').textContent='Revisa la fecha.';return;}
+  const values=[...d.traits,d.gender,d.openTo,birth,...d.face];
   write(name+'\n'+values.join(' '));
   if (!api.isla_profile(d.id)) { $('editMessage').textContent='Revisa los datos.';return; }
   refresh();
@@ -1114,7 +1159,7 @@ function mealReaction(id,food) {
   const n=state.people[id];
   const score=n.reactions?.[food] ?? 0;
   const reaction = score===2 ? '¡Me encanta! Es de mis favoritos.' : score===1 ? '¡Qué rico! Me gustó.' :
-    score<0 ? 'Creo que prefiero otra cosa…' : '¡Gracias por la comida!';
+    score===-2 ? '¡Uf! Detesto ese sabor.' : score<0 ? 'Creo que prefiero otra cosa…' : '¡Gracias por la comida!';
   return reaction + ' Saciedad: ' + (100-n.hunger) + '%.';
 }
 
@@ -1518,6 +1563,7 @@ function menuInput(key,scope) {
   }
   if (i >= 0 && dx && b.tagName === 'SELECT') {
     b.selectedIndex = (b.selectedIndex + dx + b.options.length) % b.options.length;
+    b.onchange?.();
     return;
   }
   if (i >= 0 && dx && b.type === 'range') {
@@ -1672,13 +1718,48 @@ $('invent').onclick = () => {
   $('dish').value = '';
   refresh(); save();
 };
+// Small date selectors work with touch as well as the existing SELECT D-pad path.
+function fillBirth(i,packed) {
+  const year=Math.floor(localDay()/10000), d=dateParts(packed || defaultBirth());
+  const day=$('day'+i), month=$('month'+i), y=$('year'+i);
+  const choices=(el,lo,hi,selected,label)=>{
+    el.textContent='';
+    for (let v=lo;v<=hi;v++) el.add(new Option(label(v),String(v)));
+    el.value=String(selected);
+  };
+  choices(y,Math.min(year-121,d.year),year,d.year,String);
+  choices(month,1,12,d.month,v=>MONTHS[v-1].slice(0,3));
+  const update=()=>{
+    const max=monthDays({year:+y.value,month:+month.value});
+    choices(day,1,max,Math.min(max,+day.value || d.day),v=>String(v).padStart(2,'0'));
+  };
+  day.textContent='';
+  month.onchange=y.onchange=update;
+  update();
+}
+function cardBirth(i) {
+  const v=k=>+$(k+i).value;
+  return dateNumber({year:v('year'),month:v('month'),day:v('day')});
+}
+function validCards() {
+  syncCalendar();
+  for (let i=0;i<3;i++) {
+    const age=api.isla_age(cardBirth(i));
+    if (age<0 || age>120) {
+      say('Personaje '+(i+1)+': revisa la fecha de nacimiento.');
+      return false;
+    }
+  }
+  return true;
+}
 function readCard(i) {
   const v = k => +$(k + i).value;
   write($('name' + i).value.trim() || `Vecino ${i + 1}`);
   return [v('energy'), v('talk'), v('expression'), v('decision'), v('gender'),
-    $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2), v('look')];
+    $('f' + i).checked | ($('m' + i).checked << 1) | ($('n' + i).checked << 2), v('look'), cardBirth(i)];
 }
 function exportCode() {
+  if (!validCards()) return;
   api.isla_draft_clear();
   for (let i = 0; i < 3; i++) api.isla_draft_add(...readCard(i));
   $('code').value = read(api.isla_encode()); $('code').select();
@@ -1692,7 +1773,7 @@ function importCode() {
     $('name' + i).value = name;
     ['energy', 'talk', 'expression', 'decision', 'gender'].forEach((k, j) => { $(k + i).value = values[j]; });
     ['f', 'm', 'n'].forEach((k, j) => { $(k + i).checked = !!(values[5] & (1 << j)); });
-    $('look' + i).value = values[6]; face(i);
+    $('look' + i).value = values[6]; fillBirth(i,values[7]); face(i);
   });
   say('Personajes cargados.');
 }
@@ -1718,9 +1799,11 @@ function creator() {
       `<div class="row"><button id="prev${i}" aria-label="Apariencia anterior">‹</button><canvas class="face" id="face${i}" width="16" height="32"></canvas><button id="next${i}" aria-label="Apariencia siguiente">›</button><input type="hidden" id="look${i}" value="${i * 4}"></div>` +
       sliders.map(([k, t]) => `<label>${t}<input type="range" id="${k}${i}" min="1" max="8" value="${2 + (i * 3 + k.length) % 6}"></label>`).join('') +
       `<label>Género<select id="gender${i}"><option value="0">Femenino</option><option value="1">Masculino</option><option value="2">No binario</option></select></label>` +
+      `<div class="createBirth">Nacimiento<select id="day${i}" aria-label="Día"></select><select id="month${i}" aria-label="Mes"></select><select id="year${i}" aria-label="Año"></select></div>` +
       `<div>Romance con: <label><input type="checkbox" id="f${i}">mujeres</label> <label><input type="checkbox" id="m${i}">hombres</label> <label><input type="checkbox" id="n${i}">no binarios</label></div>`;
     box.className = i === 0 ? 'active' : '';
     $('cards').append(box);
+    fillBirth(i);
     for (const [id, step] of [['prev', 19], ['next', 1]]) $(id + i).onclick = () => { $('look' + i).value = (+$('look' + i).value + step) % 20; face(i); };
     face(i);
   }
@@ -1734,8 +1817,11 @@ function creator() {
   $('cardNext').onclick = () => stepCard(1);
   $('export').onclick = exportCode; $('import').onclick = importCode;
   $('start').onclick = () => {
-    api.isla_new(Date.now() >>> 0);
-    for (let i = 0; i < 3; i++) api.isla_add(...readCard(i));
+    if (!validCards()) return;
+    api.isla_new(Date.now() >>> 0, localDay());
+    for (let i = 0; i < 3; i++) {
+      if (api.isla_add(...readCard(i))!==i) return say('Revisa el personaje '+(i+1)+'.');
+    }
     play(); save();
   };
 }
@@ -1771,7 +1857,7 @@ async function boot() {
   api = (await WebAssembly.instantiate(module, imports)).exports;
   if (api._initialize) api._initialize();
   loadCatalog(JSON.parse(read(api.isla_catalog())));
-  api.isla_new(1);
+  api.isla_new(1,localDay());
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
   if (stored) {

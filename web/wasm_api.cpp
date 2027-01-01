@@ -34,14 +34,17 @@ std::string num(long long v) { return std::to_string(v); }
 } // namespace
 
 API(isla_buffer) char* isla_buffer() { return buffer; }
-API(isla_new) void isla_new(unsigned seed) {
+API(isla_new) void isla_new(unsigned seed, int today) {
     delete game;
     game = new Game(seed);
+    game->setToday(today);
 }
+API(isla_today) int isla_today(int date) { return game->setToday(date); }
+API(isla_age) int isla_age(int birth) { return ageOn(birth, game->town().today()); }
 // The name is read from the buffer.
-API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look) {
+API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look, int birthDate) {
     return game->addCharacter({buffer, {energy, talk, expression, decision},
-                               static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look});
+                               static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look, birthDate});
 }
 // The new name is read from the buffer.
 API(isla_edit) int isla_edit(int id, int look) { return game->editCharacter(id, buffer, look); }
@@ -49,9 +52,9 @@ API(isla_travel) int isla_travel(int id) { return game->travel(id); }
 // The dish name is read from the buffer.
 API(isla_invent) int isla_invent(int first, int second) { return game->invent(buffer, first, second); }
 API(isla_draft_clear) void isla_draft_clear() { drafts.clear(); }
-API(isla_draft_add) void isla_draft_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look) {
+API(isla_draft_add) void isla_draft_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look, int birthDate) {
     drafts.push_back({buffer, {energy, talk, expression, decision},
-                      static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look});
+                      static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look, birthDate});
 }
 API(isla_encode) const char* isla_encode() { return reply(encodeProfiles(drafts)); }
 // Reads a code from the buffer and returns the characters as JSON, or "" if it is wrong.
@@ -65,7 +68,7 @@ API(isla_decode) const char* isla_decode() {
         quote(s, p.name);
         s += ",\"values\":[" + num(p.personality.energy) + "," + num(p.personality.talk) + "," +
              num(p.personality.expression) + "," + num(p.personality.decision) + "," +
-             num(static_cast<int>(p.gender)) + "," + num(p.openTo) + "," + num(p.look) + "]}";
+             num(static_cast<int>(p.gender)) + "," + num(p.openTo) + "," + num(p.look) + "," + num(p.birthDate) + "]}";
     }
     return reply(s + "]");
 }
@@ -116,11 +119,9 @@ API(isla_profile) int isla_profile(int id) {
     p.personality = {field(1,8), field(1,8), field(1,8), field(1,8)};
     p.gender = static_cast<Gender>(field(0,2));
     p.openTo = static_cast<std::uint8_t>(field(0,7));
-    const int age = field(1,120);
-    Appearance face{field(0,5), field(0,3), field(0,9), field(0,1)};
-    std::array<int, kFoodCount> tastes{};
-    for (int& v : tastes) v = field(-2,2);
-    return in.ok() && in.done() && game->editProfile(id, p, age, face, tastes);
+    p.birthDate = field(10000101,99991231);
+    Appearance face{field(0,kSkins-1), field(0,kEyes-1), field(0,kHairstyles-1), field(0,6)};
+    return in.ok() && in.done() && game->editProfile(id, p, face);
 }
 API(isla_worry) int isla_worry(int id) { return game->solveWorry(id); }
 API(isla_reconcile) int isla_reconcile(int a, int b) { return game->reconcile(a, b); }
@@ -164,16 +165,11 @@ API(isla_state) const char* isla_state() {
         quote(s, c.profile.name);
         const auto& p = c.profile;
         const auto& aFace = c.face;
-        s += ",\"age\":" + num(c.age) + ",\"gender\":" + num(static_cast<int>(p.gender)) +
+        s += ",\"age\":" + num(t.age(i)) + ",\"birthDate\":" + num(p.birthDate) + ",\"gender\":" + num(static_cast<int>(p.gender)) +
              ",\"openTo\":" + num(p.openTo) + ",\"traits\":[" + num(p.personality.energy) + "," +
              num(p.personality.talk) + "," + num(p.personality.expression) + "," + num(p.personality.decision) +
              "],\"face\":[" + num(aFace.skin) + "," + num(aFace.eyes) + "," + num(aFace.hair) + "," + num(aFace.color) +
-             "],\"snacks\":" + ids(c.snacks) + ",\"tastes\":[";
-        for (int n = 0; n < kFoodCount; ++n) {
-            if (n) s += ',';
-            s += num(c.taste[n]);
-        }
-        s += "]";
+             "],\"snacks\":" + ids(c.snacks); // Only tasted foods are visible, never the secret preferences.
         s += ",\"favorites\":" + ids(t.favorites(i)) + ",\"closest\":" + ids(t.closest(i));
         s += ",\"reactions\":[";
         for (int n = 0; n < kFoodCount + static_cast<int>(t.recipes().size()); ++n) {

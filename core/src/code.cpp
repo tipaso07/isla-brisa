@@ -11,7 +11,7 @@ long long checksum(const std::string& s) { // FNV-1a, catches typos
     return h;
 }
 
-const char kPrefix[] = "IB2:";
+const char kPrefix[] = "IB3:"; // IB2 profiles did not include dates.
 
 } // namespace
 
@@ -25,6 +25,7 @@ std::string encodeProfiles(const std::vector<Profile>& profiles) {
                             static_cast<int>(p.openTo), p.look}) {
             body.put(v);
         }
+        body.put(p.birthDate);
     }
     Writer head;
     head.put(checksum(body.data));
@@ -36,7 +37,8 @@ bool decodeProfiles(const std::string& pasted, std::vector<Profile>& out) {
     const std::size_t first = pasted.find_first_not_of(" \n\r\t");
     if (first == std::string::npos) return false;
     const std::string code = pasted.substr(first, pasted.find_last_not_of(" \n\r\t") - first + 1) + " ";
-    if (code.rfind(kPrefix, 0) != 0) return false;
+    const bool legacy = code.rfind("IB2:", 0) == 0;
+    if (!legacy && code.rfind(kPrefix, 0) != 0) return false;
     const std::string rest = code.substr(sizeof(kPrefix) - 1);
     Writer head;
     {
@@ -63,7 +65,8 @@ bool decodeProfiles(const std::string& pasted, std::vector<Profile>& out) {
         p.gender = static_cast<Gender>(in.get(0, 2));
         p.openTo = static_cast<std::uint8_t>(in.get(0, 7));
         p.look = static_cast<int>(in.get(0, kLooks - 1));
-        if (p.name.empty()) return false;
+        if (!legacy) p.birthDate = static_cast<int>(in.get(0, 99991231));
+        if (p.name.empty() || (p.birthDate && !validDate(p.birthDate))) return false;
         profiles.push_back(p);
     }
     if (!in.ok() || !in.done()) return false;

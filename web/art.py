@@ -131,7 +131,7 @@ def earthy(r, g, b):
 
 
 def character_layers(add):
-    """20 looks, 5 wearable layers. Names point only at the adult 16x32 sheets."""
+    """Pack interchangeable 16×32 layers, never whole dressed characters."""
     def layer(name):
         src = load(name)
         if src is None or src.width < 384 or src.height < 96:
@@ -151,6 +151,16 @@ def character_layers(add):
         return False
     for key, image in layers.items():
         add(key, image, trim=False)
+    # Keep the first sheets' keys stable and accept optional extra layers.
+    # Missing variants must not disable an otherwise usable base pack.
+    for kind, prefix, start, count in [('skin', 'Body', 6, 9), ('eyes', 'Eyes', 4, 7)]:
+        for i in range(start, count):
+            add(f'{kind}{i}', layer(f'{prefix}_{i+1:02d}.png'), trim=False)
+    for cut in range(29):
+        for tone in range(7 if cut < 26 else 6):
+            if cut < 10 and tone < 2:
+                continue
+            add(f'hair{cut}_{tone}', layer(f'Hairstyle_{cut+1:02d}_{tone+1:02d}.png'), trim=False)
     return True
 
 

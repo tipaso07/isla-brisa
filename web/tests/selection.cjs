@@ -29,6 +29,7 @@ function game() {
     window: {addEventListener: (name, fn) => { events[name] = fn; }},
     document: {getElementById: id => elements[id] ||= element(), createElement: element},
     performance: {now: () => now}, Option: class {}, apiMock: {
+      isla_age:birth=>Math.floor((20270101-birth)/10000),
       isla_state: () => { reads++; return JSON.stringify(data); },
       isla_preview: () => 0, isla_save: () => 'save-data'
     },
@@ -491,8 +492,8 @@ test('no se consume ni guarda un plato rechazado',()=>{
 
 test('silueta → galería → perfil: borrador aislado, sin ropa ni vínculos',()=>{
   const g=game(), el=g.elements;
-  Object.assign(g.people[1],{outfit:2,wardrobe:5,age:31,gender:1,openTo:2,traits:[2,4,1,5],
-    face:[1,2,7,1],tastes:Array(12).fill(0)});
+  Object.assign(g.people[1],{outfit:2,wardrobe:5,birthDate:19950412,age:31,gender:1,openTo:2,traits:[2,4,1,5],
+    face:[1,2,7,1]});
   g.run("refresh();show(true,'people')");
   el.list.children[0].onclick();
   assert.equal(el.gallery.hidden,false);
@@ -500,27 +501,26 @@ test('silueta → galería → perfil: borrador aislado, sin ropa ni vínculos',
   el.residents.children[1].onclick();
   assert.equal(el.gallery.hidden,true);
   assert.equal(el.profileForm.hidden,false);
-  assert.deepEqual(el.profileTabs.children.map(b=>b.text),['Datos','Apariencia','Carácter','Gustos','Romance']);
+  assert.deepEqual(el.profileTabs.children.map(b=>b.text),['Datos','Apariencia','Carácter','Romance']);
   const step = i=>el.editFields.children[i].children[3].onclick();
   step(0);
   el.profileTabs.children[1].onclick(); step(0); step(2);
-  assert.equal(g.run('editing.age'),32);
+  assert.equal(g.run('dateNumber(editing.birth)'),19950413);
   assert.equal(g.run('editing.face.join()'),'2,2,8,1');
   assert.equal(g.run('state.people[1].face.join()'),'1,2,7,1');
   g.run("command('Back')");
   assert.equal(el.gallery.hidden,false);
   el.residents.children[1].onclick();
-  assert.equal(g.run('editing.age'),31);
+  assert.equal(g.run('dateNumber(editing.birth)'),19950412);
   el.newName.value='  Mar  ';
   step(0);
   el.profileTabs.children[1].onclick(); step(1);
   el.profileTabs.children[2].onclick(); step(1);
-  el.profileTabs.children[3].onclick(); el.nextTastes.onclick(); step(0);
-  el.profileTabs.children[4].onclick();el.editFields.children[1].onclick();
+  el.profileTabs.children[3].onclick();el.editFields.children[1].onclick();
   g.run('let payload,who;write=s=>{payload=s}; api.isla_profile=id=>{who=id;return true}');
   el.applyEdit.onclick();
   assert.equal(g.run('who'),1);
-  assert.equal(g.run('payload'),'Mar\n2 5 1 5 1 3 32 1 3 7 1 0 0 0 0 1 0 0 0 0 0 0 0');
+  assert.equal(g.run('payload'),'Mar\n2 5 1 5 1 3 19950413 1 3 7 1');
   assert.equal(g.run('state.people[1].outfit'),2);
   assert.equal(g.run('state.people[1].wardrobe'),5);
   assert.equal(g.counts()[0],1);
@@ -577,4 +577,51 @@ test('el retrato combina piel y ojos independientes con la prenda puesta',()=>{
     const p={look:0,face:[2,3,4,1],outfit:2};
     sheetOf(p);sheetOf({...p,face:[2,3,4,0]});sheetOf(p)`);
   assert.equal(g.run('layers.join()'),'skin2,eyes3,outfit2,hair9,skin2,eyes3,outfit2,hair8');
+});
+
+test('nacimiento: 29 de febrero, meses cortos y rechazo de fechas futuras',()=>{
+  const g=game(), el=g.elements;
+  Object.assign(g.people[0],{birthDate:20000229,age:26});
+  g.run("refresh();openEditor(0)");
+  const step = i=>el.editFields.children[i].children[3].onclick();
+  const ymd=()=>g.run('dateNumber(editing.birth)');
+  assert.equal(el.draftAge.text,'26 años');
+  step(2);
+  assert.equal(ymd(),20010228);
+  step(0);
+  assert.equal(ymd(),20010201);
+  step(1);
+  assert.equal(ymd(),20010301);
+  assert.equal(g.run('state.people[0].birthDate'),20000229);
+  g.run('editing.birth=dateParts(20991231);api.isla_profile=()=>{throw Error("future")};');
+  el.applyEdit.onclick();
+  assert.equal(g.run('editing.tab'),0);
+  assert.match(el.editMessage.text,/fecha/);
+  assert.equal(g.counts()[0],0);
+});
+
+test('la fecha local no se convierte a UTC al guardar una partida',()=>{
+  const g=game();
+  assert.equal(g.run('localDay({getFullYear:()=>2026,getMonth:()=>11,getDate:()=>31})'),20261231);
+  assert.equal(g.run('monthDays(dateParts(20000201))'),29);
+  assert.equal(g.run('monthDays(dateParts(21000201))'),28);
+  assert.equal(g.run('dateNumber(dateParts(19980207))'),19980207);
+});
+
+test('el catálogo completo expone 29 cortes y no inventa un séptimo tono en los tres últimos',()=>{
+  const g=game(), el=g.elements;
+  g.run(`for(let i=0;i<9;i++) art['skin'+i]={};
+         for(let i=0;i<7;i++) art['eyes'+i]={};
+         for(let h=0;h<29;h++) for(let c=0;c<(h<26?7:6);c++) art[hairKey(h,c)]={};
+         openEditor(0);profileTab(1)`);
+  assert.equal(g.run('setOptions(editing.face).join()'),'9,7,29,7');
+  assert.equal(g.run('new Set(Array.from({length:29},(_,cut)=>Array.from({length:cut<26?7:6},(_,color)=>hairKey(cut,color))).flat()).size'),200);
+  const step = i=>el.editFields.children[i].children[3].onclick();
+  for (let i=0;i<6;i++) step(3);
+  for (let i=0;i<26;i++) step(2);
+  assert.equal(g.run('editing.face.join()'),'0,0,26,5');
+  assert.equal(el.editFields.children[3].children[2].text,'6 / 6');
+  step(3);
+  assert.equal(g.run('editing.face[3]'),0);
+  assert.equal(g.run('state.people[0].outfit'),0);
 });

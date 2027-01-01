@@ -12,3 +12,15 @@ Después del 14: mando BLE, emulador y conexión con proyectos.
 
 ## Metodología
 Iteraciones de una semana que terminan en algo jugable. Una rama por función y pruebas para las reglas.
+
+## Cumpleaños y calendario
+
+**Base implementada · guardado 10.** Cada vecino guarda su fecha de nacimiento, no una edad fija. El núcleo calcula los años cumplidos según el día local del dispositivo. El reloj rápido de la isla no lo envejece. Los vecinos nacidos el 29 de febrero cumplen el 1 de marzo en años no bisiestos. La galería muestra la edad y el cumpleaños; Datos permite editar la fecha y ver la edad calculada. Las partidas v9 reciben un 1 de enero provisional según la edad guardada. Las v6–8 y los códigos IB2, que no incluían la fecha, parten de 20 años. Se puede corregir desde Vecinos → Editar → Datos sin perder otras propiedades.
+
+**Pendiente · celebración.** Añadir aviso en el diario, diálogo especial, visitas de amigos y una opción de regalo. Guardar el último año celebrado por vecino para no repetir la recompensa al recargar. Probar el 29 de febrero, cambios de año, regresos tras varios días y sincronización del reloj de la placa. No confundir días simulados con fechas reales.
+
+## Gustos y personalización
+
+- La partida sortea los gustos una sola vez al crear al vecino. Hay al menos un favorito. Por alimento base: 20 % «No le gusta» y 10 % «Detesta». Son probabilidades, no cupos por persona. El resto se reparte entre neutral y positivo. Las recetas combinan sus ingredientes. No se editan los gustos; se descubren al comer. Se conservan los ya guardados.
+- El editor usa capas de cuerpo, ojos, ropa y pelo. Con el generador de adultos completo hay 9 bases, 7 variantes de ojos y 29 cortes (26 con 7 tonos, 3 con 6). Mantener compatibles los identificadores anteriores y la ropa de cada vecino.
+- Propuesta para más adelante: editor de píxeles **por capa**, empezando por una paleta que se aplique a todos los fotogramas. Para dibujos libres, guardar únicamente los píxeles modificados y usar anclajes por dirección y pose. Vista previa al caminar y opción de restaurar la capa original. Comprobar el coste de memoria y que los cambios no borren la ropa al cambiarse. Los gráficos originales permanecen en local.

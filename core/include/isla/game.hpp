@@ -38,9 +38,9 @@ public:
     bool feed(int id, int food);
     bool giftFood(int id, int food) { return town_.giftFood(id, food); }
     bool eatGift(int id) { return after(town_.eatGift(id)); }
-    bool editProfile(int id, const Profile& profile, int age, Appearance face,
-                     const std::array<int, kFoodCount>& tastes) {
-        return town_.editProfile(id, profile, age, face, tastes);
+    bool setToday(int date) { return town_.setToday(date); }
+    bool editProfile(int id, const Profile& profile, Appearance face) {
+        return town_.editProfile(id, profile, face);
     }
     bool give(int id, int gift) { return town_.give(id, gift); }
     bool wear(int id, int outfit) { return town_.wear(id, outfit); }

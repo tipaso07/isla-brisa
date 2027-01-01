@@ -8,11 +8,13 @@
 using namespace isla;
 
 int main() {
-    const std::vector<Profile> in = {{"Ana María", {1, 2, 3, 4}, Gender::Female, 3},
+    std::vector<Profile> in = {{"Ana María", {1, 2, 3, 4}, Gender::Female, 3},
                                      {"Beto", {8, 7, 6, 5}, Gender::Male, 0, 19}};
+    in[0].birthDate = 20000229;
     const std::string code = encodeProfiles(in);
     std::vector<Profile> out;
     assert(decodeProfiles(code, out) && out.size() == 2 && out[0].name == "Ana María");
+    assert(out[0].birthDate == 20000229 && out[1].birthDate == 0);
     assert(out[1].personality.energy == 8 && out[0].openTo == 3 && out[1].look == 19);
     assert(decodeProfiles("  " + code.substr(0, code.size() - 1) + "\n", out));
     std::string bad = code;
