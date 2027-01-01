@@ -898,9 +898,12 @@ function visitBackground(p) {
     c.imageSmoothingEnabled = false;
     c.setTransform(1,0,0,1,0,0);
     if (place.type === 'room') {
-      // Keep the resident's side of the room in view, but not the exit mat.
-      const left = Math.max(0, Math.min(328, Math.round(place.focus-76)));
-      c.translate(-2*left,0);
+      // Crop in room coordinates (480 × 320), then scale the entire view,
+      // including the offset. Applying the zoom only to the offset exposes
+      // the edge of the canvas on the resident's right.
+      const scale = 2, span = VISIT_W / scale;
+      const left = Math.max(0, Math.min(480 - span, Math.round(place.focus - span / 2)));
+      c.setTransform(scale,0,0,scale,-scale * left,0);
       roomSurface(place.kind);
     } else if (place.type === 'trip') {
       for (let y=0; y<10; ++y) for (let x=0; x<10; ++x)

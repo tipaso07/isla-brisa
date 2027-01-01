@@ -396,6 +396,34 @@ test('al comer cambian la saciedad y los gustos de ese vecino, no los del otro',
   assert.deepEqual(g.counts(),[1,3]);
 });
 
+
+test('el fondo cubre toda la visita al centro y en los extremos de cada interior',()=>{
+  const g=game();
+  g.people[0].inside=17;
+  g.data.objects=[[17,2,2,1]];
+  g.run(`refresh();selected=0;
+    const painted=[], pen=$('scenery').getContext('2d');
+    let sx=1,sy=1,tx=0,ty=0;
+    pen.setTransform=(x,b,c,y,u,v)=>{sx=x;sy=y;tx=u;ty=v};
+    pen.translate=(x,y)=>{tx+=sx*x;ty+=sy*y};
+    pen.scale=(x,y)=>{sx*=x;sy*=y};
+    function bounds(x,y,w,h){painted.push([x*sx+tx,y*sy+ty,w*sx,h*sy])}
+    pen.drawImage=(_,x,y,w,h)=>bounds(x,y,w,h);
+    pen.fillRect=bounds;`);
+  for (const kind of [2,3,5,6]) for (const packed of [true,false]) {
+    for (const x of [0,224,448]) {
+      g.run(`state.objects[0][1]=${kind}; art.room${kind}=${packed?'{}':'null'};
+        indoor.set(0,{room:17,x:${x}}); painted.length=0; visitBackground(state.people[0]);`);
+      // The first draw is the complete sprite, or the base floor without a pack.
+      const [l,t,w,h]=JSON.parse(g.run('JSON.stringify(painted[0])'));
+      assert.ok(l<=0 && t<=0 && l+w>=304 && t+h>=320, 'interior '+kind+' con x='+x);
+      assert.equal(w,960);
+      assert.equal(h,640);
+      if(x===224) assert.equal(l+w/2,152);
+    }
+  }
+});
+
 test('el perfil respeta el orden del núcleo, sin inventar amigos para llenar el top',()=>{
   const g=game();
   g.people[1].closest=[0,-1,-1];
