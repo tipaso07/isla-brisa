@@ -374,7 +374,6 @@ function show(open, what = null, group = null) {
   toolsOpen = open; tray = what; category = group;
   if (what !== 'edit') mode = 'mirar';
   $('tools').hidden = !open || !!what;
-  $('menu').textContent = open ? '›' : '‹';
   $('menu').setAttribute('aria-label', open ? 'Volver' : 'Menú de la isla');
   $('menu').setAttribute('aria-expanded', String(open));
   list();
