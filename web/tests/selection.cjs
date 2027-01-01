@@ -349,6 +349,49 @@ test('mando estándar simulado: conexión, pulsación única, desconexión, sin 
   g.run('pad.axes=[1,0];pad.buttons[15].pressed=true;gamepad();gamepad()');
   assert.equal(g.run('cursor.x'),512);assert.deepEqual(g.counts(),[0,2]);
 });
+test('Select centra el mapa en el vecino de la ficha tras cambiar con R1, no en el primero',()=>{
+  const g=game();
+  Object.assign(g.people[0],{x:12,y:9});
+  Object.assign(g.people[1],{x:26,y:18});
+  g.run(`refresh(); zoom=2;
+    const pad={id:'Prueba',index:0,mapping:'standard',buttons:Array.from({length:16},()=>({pressed:false})),axes:[0,0]};
+    globalThis.navigator={getGamepads:()=>[pad]}; gamepad();
+    function press(i) {
+      pad.buttons[i].pressed=true; gamepad();
+      pad.buttons[i].pressed=false; gamepad();
+    }
+    press(5); press(5);`);
+  assert.equal(g.run('selected'),1);
+  g.run('press(8)');
+  assert.equal(g.run('cam.x+viewW()/2'),26);
+  assert.equal(g.run('cam.y+viewH()/2'),18);
+  assert.equal(g.run('zoom'),2);
+  assert.equal(g.run('inside'),-1);
+  assert.equal(g.elements.card.hidden,true);
+  assert.deepEqual(g.counts(),[0,3]);
+});
+
+test('Select sin selección vuelve al principal y no mueve la cámara si no hay vecinos',()=>{
+  const g=game();
+  g.run("Object.assign(state.people[0],{x:21,y:14}); zoom=1.5; command('Home')");
+  assert.equal(g.run('cam.x+viewW()/2'),21);
+  assert.equal(g.run('cam.y+viewH()/2'),14);
+  assert.equal(g.run('selected'),-1);
+  g.run("state.people=[]; command('Home')");
+  assert.equal(g.run('cam.x+viewW()/2'),21);
+  assert.deepEqual(g.counts(),[0,2]);
+});
+
+test('Select no apunta a la última posición de un viajero ni cambia al vecino principal',()=>{
+  const g=game();
+  g.people[1].away=5;
+  g.run("refresh(); zoom=2; cam={x:10,y:7}; playing=true; goTo(1); renderView(); command('Home')");
+  assert.equal(g.run('selected'),1);
+  assert.equal(g.run('cam.x===10 && cam.y===7'),true);
+  assert.match(g.elements.reply.text,/viaje/);
+  assert.deepEqual(g.counts(),[0,3]);
+});
+
 test('teclado del mando escribe, borra, confirma y permite cancelar sin cambiar el nombre',()=>{
   const g=game();
   g.run("const targetName={maxLength:12,value:''}; openKeys(targetName);");

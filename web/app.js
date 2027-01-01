@@ -573,12 +573,15 @@ function leaveRoom() {
   page = '';
 }
 
+function centerOn(p) {
+  cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 };
+}
 function goTo(i) {
   const p = state.people[i];
   selected = i; mode = 'mirar';
   if (p.away) { inside = -1; say(`${p.name} está de viaje.`); }
   else if (p.inside >= 0) inside = p.inside;
-  else { inside = -1; cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 }; }
+  else { inside = -1; centerOn(p); }
 }
 // The corner has one place: the three buttons, or the tray that replaces them.
 let toolsOpen = false, tray = null, category = null, listShown = '';
@@ -1592,7 +1595,8 @@ function command(key) {
     if (key === 'Prev' || key === 'Next') $(key === 'Prev' ? 'cardPrev' : 'cardNext').onclick();
     return;
   }
-  if (editing || visiting() || screenOpen('journal')) {
+  // Select can leave a visit to locate its resident, but never dismiss an editor or journal.
+  if (editing || screenOpen('journal') || (visiting() && key !== 'Home')) {
     if (editing) {
       if (key === 'Back' || key === 'Menu') return exitProfile();
       if (key === 'Prev' || key === 'Next') {
@@ -1622,9 +1626,13 @@ function command(key) {
     const n = state.people.length;
     if (n) { goTo(key === 'Next' ? 0 : n-1); renderView(); }
   } else if (key === 'Home') {
-    const p = state.people[0];
+    const p = state.people[selected] || state.people[0]; // leaveRoom clears the selection.
     if (!p) return;
-    leaveRoom(); show(false); cam={x:p.x-viewW()/2,y:p.y-viewH()/2}; renderView();
+    if (p.away) return say(`${p.name} está de viaje.`);
+    leaveRoom();
+    show(false);
+    centerOn(p);
+    renderView();
   } else {
     if (scope && (key === 'Near' || key === 'Far')) return;
     if (key === 'Menu' || key === 'Back') mapControl = false;
