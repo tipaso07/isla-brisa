@@ -17,6 +17,16 @@ public:
 
     int addCharacter(const Profile& profile);
     bool editCharacter(int id, const std::string& name, int look) { return town_.edit(id, name, look); }
+    // One greeting per visit. The guest owns the clock, never the camera.
+    static constexpr int kApproach = 11;
+    static constexpr int kTurn = 3;
+    static constexpr int kEnd = kApproach + 2 * kTurn;
+    struct Visit {
+        int host = -1;
+        int elapsed = 0; // kEnd = already greeted on this visit
+        bool chatted = false;
+    };
+    const Visit& visit(int id) const { return walkers_.at(id).visit; }
     void tick();
     void catchUp(int hours);
 
@@ -60,11 +70,15 @@ private:
         std::vector<Point> path;
         int goal = kNoObject;
         int wait = 0;
+        int outside = 0; // minimum walk before another daytime stop
+        Visit visit;
         int home = kNoObject;
     };
 
     std::vector<Actor> actors() const;
     const Object* object(int id) const;
+    void step();
+    void meetings();
     void move(int id);
     void decide(int id);
     void assignHomes();

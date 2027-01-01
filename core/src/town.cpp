@@ -77,17 +77,6 @@ int Town::add(const Profile& profile) {
     c.profile = profile;
     c.profile.birthDate = birth;
     c.face = preset(profile.look);
-    // Pick a favourite uniformly. On the remaining N-1 slots scale the
-    // thresholds by N/(N-1), so each food still has exactly 10% and 20%
-    // marginal chances of "hates" and "dislikes" rather than diluting them.
-    const int favorite = random(kFoodCount);
-    constexpr int range = 10 * (kFoodCount - 1);
-    for (int i = 0; i < kFoodCount; ++i) {
-        if (i == favorite) { c.taste[i] = 2; continue; }
-        const int roll = random(range);
-        c.taste[i] = roll < kFoodCount ? -2 : roll < 3*kFoodCount ? -1 :
-                     roll < (range + 3*kFoodCount)/2 ? 0 : 1;
-    }
     people_.push_back(c);
     return size() - 1;
 }
@@ -153,10 +142,9 @@ Bond Town::bond(int a, int b) const {
 Want Town::want(int id) const {
     if (!valid(id)) return Want::Wander;
     const Character& c = people_[id];
-    if (c.hunger >= 60) return Want::Eat;
-    if (c.happiness < 40) return Want::Company;
-    const int clock = hour_ % 24;
-    return clock >= 22 || clock < 7 ? Want::Rest : Want::Wander;
+    if (sleepingHours()) return Want::Rest;
+    if (c.hunger >= 60 && c.mealsToday < kMealsPerDay) return Want::Eat;
+    return c.happiness < 40 ? Want::Company : Want::Wander;
 }
 
 bool Town::attracted(int from, int to) const {
@@ -240,7 +228,6 @@ bool Town::serve(int id, int food) {
     if (food < 0 || food >= kFoodCount + static_cast<int>(recipes_.size()) || pantry_[food] == 0)
         return false;
     if (!feed(id, food)) return false;
-    people_[id].tasted |= 1 << food;
     --pantry_[food];
     return true;
 }
@@ -261,7 +248,6 @@ bool Town::eatGift(int id) {
     if (!valid(id)) return false;
     auto& box = people_[id].snacks;
     if (box[0] < 0 || !feed(id, box[0])) return false;
-    people_[id].tasted |= 1 << box[0];
     for (int n = 1; n < kSnackSlots; ++n) box[n-1] = box[n];
     box.back() = -1;
     return true;
@@ -290,16 +276,40 @@ bool Town::wear(int id, int outfit) {
     return true;
 }
 
-int Town::flavor(const Character& c, int food) const {
-    if (food < kFoodCount) return c.taste[food];
-    const auto& r = recipes_[food - kFoodCount];
-    return clamp(c.taste[r.first] + c.taste[r.second], -2, 2);
+int Town::discover(Character& c, int food) {
+    if (c.tasted & (1 << food)) return c.taste[food];
+
+    // Draw a guaranteed favourite lazily, without choosing its ID in advance.
+    // Every remaining base dish has an equal chance until the favourite is found.
+    int left = kFoodCount;
+    bool favorite = false;
+    for (int i = 0; i < kFoodCount; ++i) {
+        if (!(c.tasted & (1 << i))) continue;
+        --left;
+        favorite |= c.taste[i] == 2;
+    }
+    int score;
+    if (food < kFoodCount && !favorite && random(left) == 0) {
+        score = 2;
+    } else if (food < kFoodCount) {
+        // Scale the remaining draws to preserve 10% hates and 20% dislikes.
+        constexpr int range = 10 * (kFoodCount - 1);
+        const int roll = random(range);
+        score = roll < kFoodCount ? -2 : roll < 3*kFoodCount ? -1 :
+                roll < (range + 3*kFoodCount)/2 ? 0 : 1;
+    } else {
+        // A cooked dish has its own verdict, unrelated to either ingredient.
+        const int roll = random(100);
+        score = roll < 10 ? -2 : roll < 30 ? -1 : roll < 60 ? 0 : roll < 90 ? 1 : 2;
+    }
+    c.tasted |= 1 << food;
+    return c.taste[food] = score;
 }
 
 int Town::reaction(int id, int food) const {
     if (!valid(id) || food < 0 || food >= kFoodCount + static_cast<int>(recipes_.size())) return 0;
     const auto& c = people_[id];
-    return c.tasted & (1 << food) ? flavor(c, food) : 0;
+    return c.tasted & (1 << food) ? c.taste[food] : 0;
 }
 
 // Higher scores first. Stable ties keep catalogue order (or character ID).
@@ -341,7 +351,7 @@ bool Town::feed(int id, int food) {
     Character& c = people_[id];
     if (c.away || c.mealsToday >= kMealsPerDay) return false;
     ++c.mealsToday;
-    const int taste = flavor(c, food);
+    const int taste = discover(c, food);
     c.hunger = clamp(c.hunger - 35, 0, 100);
     c.happiness = clamp(c.happiness + 8 * taste, 0, 100);
     xp_ += kMealXp;
@@ -489,6 +499,10 @@ void Town::catchUp(int hours) {
             chat(a, (a + 1 + random(size() - 1)) % size());
         }
     }
+    limitOfflineXp(hours, xpBefore);
+}
+
+void Town::limitOfflineXp(int hours, int xpBefore) {
     // Chats while away earn nothing; milestones and finished trips still count.
     int milestones = 0;
     int trips = 0;
@@ -530,13 +544,19 @@ void Town::saveItems(Writer& out) const {
         for (int part : {c.face.skin, c.face.eyes, c.face.hair, c.face.color}) out.put(part);
         for (int food : c.snacks) out.put(food);
     }
-    out.put(10);
+    out.put(10); // end of v10
+    for (const auto& c : people_)
+        for (int i = 0; i < static_cast<int>(recipes_.size()); ++i)
+            out.put(c.taste[kFoodCount + i]);
 }
 
 bool Town::loadItems(Reader& in, int version) {
     stock(true);
     for (auto& c : people_) c.tasted = 0;
-    if (version == 6) return in.ok();
+    if (version == 6) {
+        for (auto& c : people_) c.taste.fill(0);
+        return in.ok();
+    }
     for (int i = 0; i < kFoodCount + static_cast<int>(recipes_.size()); ++i)
         pantry_[i] = static_cast<int>(in.get(0, 2));
     for (int& n : gifts_) n = static_cast<int>(in.get(0, 2));
@@ -567,7 +587,19 @@ bool Town::loadItems(Reader& in, int version) {
                 empty = food < 0;
             }
         }
-        if (in.get(version, version) != version) return false;
+        const int marker = version == 9 ? 9 : 10;
+        if (in.get(marker, marker) != marker) return false;
+    }
+    for (auto& c : people_) {
+        for (int i = 0; i < static_cast<int>(recipes_.size()); ++i) {
+            const Recipe& r = recipes_[i];
+            // Preserve only results already discovered in older saves, before
+            // discarding the old hidden ingredient values.
+            c.taste[kFoodCount + i] = version >= 11 ? static_cast<int>(in.get(-2, 2)) :
+                clamp(c.taste[r.first] + c.taste[r.second], -2, 2);
+        }
+        for (int f = 0; f < kFoodCount + static_cast<int>(recipes_.size()); ++f)
+            if (!(c.tasted & (1 << f))) c.taste[f] = 0;
     }
     return in.ok();
 }
@@ -591,7 +623,7 @@ void Town::save(Writer& out) const {
                             static_cast<int>(c.travelled), p.look}) {
             out.put(v);
         }
-        for (const int v : c.taste) out.put(v);
+        for (int f = 0; f < kFoodCount; ++f) out.put(c.taste[f]);
     }
     out.put(static_cast<long long>(recipes_.size()));
     for (const Recipe& r : recipes_) {
@@ -642,7 +674,7 @@ bool Town::load(Reader& in) {
         p.look = in.get(0, kLooks - 1);
         c.face = preset(p.look);
         c.profile.birthDate = fromAge(20); // v6–8 had no birthday
-        for (int& v : c.taste) v = in.get(-2, 2);
+        for (int f = 0; f < kFoodCount; ++f) c.taste[f] = in.get(-2, 2);
         people_.push_back(c);
     }
     recipes_.clear();
@@ -652,8 +684,7 @@ bool Town::load(Reader& in) {
         r.name = in.text();
         r.first = in.get(0, kFoodCount - 1);
         r.second = in.get(0, kFoodCount - 1);
-        // Earlier v6 saves may contain repeated dishes. Only base foods have
-        // persistent taste slots, so compacting recipes does not shift any saved IDs.
+        // Earlier v6 saves may contain duplicate dishes; they had no tasting history.
         if (std::none_of(recipes_.begin(), recipes_.end(), [&](const Recipe& old) {
                 return sameRecipe(old, r.name, r.first, r.second);
             })) {

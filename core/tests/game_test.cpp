@@ -43,8 +43,16 @@ static void belongings() {
 
     CHECK(restored.town().character(0).tasted == 1);
     CHECK(restored.town().character(1).tasted == (1 | (1 << kFoodCount)));
+    CHECK(restored.town().reaction(1,kFoodCount) == town.reaction(1,kFoodCount));
+    // Remove the v11 recipe scores, walker clocks and end marker.
+    auto v10 = saved;
+    for (int n = 0; n < (4 + static_cast<int>(town.recipes().size())) * town.size() + 1; ++n)
+        v10.erase(v10.rfind(' ', v10.size() - 2) + 1);
+    v10.replace(0,2,"10");
+    CHECK(restored.load(v10));
+    CHECK(restored.town().reaction(1,kFoodCount) == town.reaction(1,0));
     // A v9 resident had an integer age in place of each birth date.
-    auto v9 = saved;
+    auto v9 = v10;
     v9.replace(0,2,"9");
     v9.replace(v9.size()-3, 2, "9");
     for (int i = 0; i < town.size(); ++i) {
@@ -55,7 +63,7 @@ static void belongings() {
     CHECK(restored.setToday(20270714) && restored.load(v9));
     CHECK(restored.town().character(0).profile.birthDate == 19920101 && restored.town().age(1)==23);
     CHECK(restored.town().character(0).taste == town.character(0).taste);
-    auto v8 = saved;
+    auto v8 = v10;
     // Age, four independently editable layers, three saved foods and a final marker.
     for (int i = 0; i < (5 + kSnackSlots) * town.size() + 1; ++i)
         v8.erase(v8.rfind(' ', v8.size() - 2) + 1);
@@ -90,17 +98,15 @@ static void belongings() {
 static void visitProfile() {
     Town t(37);
     for (const char* n : {"Ema","Teo","Ana","Luz","Max"}) CHECK(t.add({n}) >= 0);
-    int liked = -1, disliked = -1;
-    for (int i = 0; i < kFoodCount; ++i) {
-        if (t.character(0).taste[i] == 2) liked = i;
-        if (t.character(0).taste[i] == -2) disliked = i;
+    CHECK(t.favorites(0)[0] == -1 && t.character(0).tasted == 0);
+    for (int f = 0; f < kFoodCount; ++f) {
+        CHECK(t.character(0).taste[f] == 0 && t.reaction(0,f) == 0);
+        if (f && f % kMealsPerDay == 0) for (int h = 0; h < 24; ++h) t.passHour();
+        CHECK(t.feed(0, f));
     }
-    CHECK(liked >= 0 && disliked >= 0);
-    CHECK(t.favorites(0)[0] == -1 && t.reaction(0, liked) == 0);
-    CHECK(t.serve(0, disliked) && t.favorites(0)[0] == -1);
-    CHECK(t.serve(0, liked) && t.favorites(0)[0] == liked);
-    CHECK(t.reaction(0, liked) == 2 && t.reaction(0, disliked) == -2);
-    CHECK(t.favorites(1)[0] == -1 && t.favorites(0)[1] == -1);
+    const int liked = t.favorites(0)[0];
+    CHECK(liked >= 0 && t.reaction(0, liked) == 2);
+    CHECK(t.favorites(1)[0] == -1 && t.character(1).tasted == 0);
     CHECK(t.closest(0)[0] == -1);
     for (int j = 1; j < 5; ++j) CHECK(t.chat(0, j));
     const auto friends = t.closest(0);
@@ -190,10 +196,15 @@ static void birthdaysAndTastes() {
     int hates=0, dislikes=0, total=0, noHates=0;
     for (int run=0; run<180; ++run) {
         Town t(397u*run+1);
-        for (int i=0;i<kMaxCharacters;++i) {
-            CHECK(t.add({"Lia"})==i);
+        for (int i=0; i<kMaxCharacters; ++i) CHECK(t.add({"Lia"})==i);
+        for (int f=0; f<kFoodCount; ++f) {
+            if (f && f % kMealsPerDay == 0) for (int h=0; h<24; ++h) t.passHour();
+            for (int i=0; i<kMaxCharacters; ++i) CHECK(t.feed(i, f));
+        }
+        for (int i=0; i<kMaxCharacters; ++i) {
             bool likes=false, hatesAny=false;
-            for (int v : t.character(i).taste) {
+            for (int f=0; f<kFoodCount; ++f) {
+                const int v = t.reaction(i,f);
                 likes |= v>0;
                 hatesAny |= v==-2;
                 hates += v==-2;
@@ -208,7 +219,92 @@ static void birthdaysAndTastes() {
     CHECK(19*total<dislikes*100 && dislikes*100<21*total);
 }
 
+static void firstBite() {
+    bool different = false, loved = false, neutral = false;
+    for (int seed=1; seed<=100; ++seed) {
+        Game g(seed), copy;
+        g.addCharacter({"Sol"}); g.addCharacter({"Leo"});
+        const int dish = g.invent("Crema", 0, 1);
+        CHECK(dish == kFoodCount && g.giftFood(0, dish));
+        CHECK(g.town().character(0).tasted == 0 && !g.feed(1,dish));
+        CHECK(g.eatGift(0));
+        const int score = g.town().reaction(0,dish);
+        CHECK(g.town().character(0).tasted == (1 << dish));
+        CHECK(g.town().character(1).tasted == 0);
+        CHECK(copy.load(g.save()));
+        CHECK(copy.town().character(0).tasted == (1 << dish));
+        CHECK(copy.town().reaction(0,dish) == score);
+        CHECK(copy.feed(0,0) && copy.feed(0,1));
+        const int sum = copy.town().reaction(0,0) + copy.town().reaction(0,1);
+        different |= sum >= -2 && sum <= 2 && sum != score;
+        loved |= score == 2;
+        neutral |= score == 0;
+        CHECK(copy.town().reaction(0,dish) == score);
+    }
+    CHECK(different && loved && neutral);
+    Town t(42);
+    t.add({"Sol"}); t.add({"Leo"});
+    const int f = t.invent("Bizcocho", 0, 1);
+    CHECK(t.feed(0,f));
+    const int first = t.reaction(0,f);
+    CHECK(t.feed(0,f) && t.feed(0,f) && !t.feed(0,1));
+    CHECK(t.reaction(0,f) == first && t.character(0).tasted == (1 << f));
+    for (int h=0; h<24; ++h) t.passHour();
+    CHECK(t.serve(0,f) && t.reaction(0,f) == first);
+}
+
+static void unobservedVisits() {
+    Game g(71);
+    for (const char* name : {"Ada","Leo","Paz","Sol","Noa"}) g.addCharacter({name});
+    Game offline = g;
+    offline.catchUp(6);
+    for (int n=0; n<6*kTicksPerHour; ++n) g.tick();
+    CHECK(offline.town().hour() == g.town().hour());
+    for (int i=0;i<g.town().size();++i) {
+        CHECK(offline.actor(i).pos == g.actor(i).pos && offline.actor(i).inside == g.actor(i).inside);
+        CHECK(offline.town().character(i).tasted == g.town().character(i).tasted);
+    }
+    offline.catchUp(10);
+    for (int i=0;i<g.town().size();++i) CHECK(offline.actor(i).inside == offline.home(i));
+    offline.catchUp(7);
+    for (int i=0;i<30;++i) offline.tick();
+    for (int i=0;i<g.town().size();++i) CHECK(offline.actor(i).inside != offline.home(i));
+
+    int outside=0, daytime=0, greeted=0, finished=0, interrupted=0;
+    for (int n=0; n<10*24*kTicksPerHour; ++n) {
+        g.tick();
+        for (int i=0; i<g.town().size(); ++i) {
+            const auto& v = g.visit(i);
+            if (!g.town().sleepingHours()) {
+                ++daytime;
+                outside += g.actor(i).inside == kNoObject;
+            } else CHECK(v.host == -1);
+            if (v.host < 0) continue;
+            const int host = v.host;
+            CHECK(g.actor(i).inside == g.home(host) && g.actor(host).inside == g.home(host));
+            for (int j=0; j<i; ++j) CHECK(g.visit(j).host != host);
+            if (v.elapsed == Game::kApproach && v.chatted) ++greeted;
+            if (v.elapsed == Game::kEnd-1) ++finished;
+            if (v.elapsed == Game::kApproach && v.chatted && !interrupted) {
+                Game loaded;
+                CHECK(loaded.load(g.save()) && loaded.save()==g.save());
+                const int before = loaded.town().friendship(host,i);
+                loaded.tick();
+                CHECK(loaded.visit(i).elapsed == Game::kApproach+1);
+                CHECK(loaded.town().friendship(host,i)==before);
+                if (loaded.travel(host)) {
+                    ++interrupted;
+                    CHECK(loaded.actor(i).inside == kNoObject && loaded.visit(i).host < 0);
+                }
+            }
+        }
+    }
+    CHECK(2*outside > daytime && greeted>0 && finished>=greeted && interrupted);
+}
+
 int main() {
+    firstBite();
+    unobservedVisits();
     birthdaysAndTastes();
     profilesAndGifts();
     visitProfile();

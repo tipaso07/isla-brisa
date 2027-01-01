@@ -100,6 +100,7 @@ const yearsText = n=>n===1?'1 año':n+' años';
 const defaultBirth = ()=> (Math.floor(localDay()/10000)-20)*10000+101;
 function refresh(advanced = false, stored = null) {
   syncCalendar();
+  if (advanced && state) advanceHiddenRooms();
   const wasOverview = state && zoom === overview(state);
   state = JSON.parse(read(api.isla_state()));
   if (stored) restoreView(stored);
@@ -407,13 +408,13 @@ function roomLayout(kind) {
 
   // One breadth-first search per destination, never per frame. Each entry is the
   // next step towards that destination. Blocked borders prevent row wrapping.
-  function stepsTo(goal) {
+  function stepsTo(goal, avoid = null) {
     const next = new Int16Array(floor.length).fill(-1), queue = [goal];
     next[goal] = goal;
     for (let n=0; n<queue.length; n++) {
       const cell = queue[n];
       for (const other of [cell-1, cell+1, cell-ROOM_COLS, cell+ROOM_COLS]) {
-        if (!floor[other] || next[other] !== -1) continue;
+        if (!floor[other] || next[other] !== -1 || avoid?.(other)) continue;
         next[other] = cell;
         queue.push(other);
       }
@@ -432,16 +433,48 @@ function roomLayout(kind) {
     }
     spots.push(best);
   }
-  const layout = { door, spots, exit, routes: spots.map(stepsTo) };
+  // Pick two connected, clear standing cells, not two decorative spots
+  // separated by a table. Keep the mat free for arrivals and departures.
+  let meeting = null, best = Infinity;
+  if (kind === 2) {
+    const gap = (T+16)/ROOM_STEP;
+    for (let left=0; left<exit.length; ++left) {
+      const x=roomX(left), y=roomY(left);
+      if (exit[left]<0 || y>MAT.y-T || x+T+16+T>480) continue;
+      const cost = (x-176)**2 + (y-208)**2;
+      if (cost>=best) continue;
+      let clear = true;
+      for (let k=1; k<=gap; ++k) if (exit[left+k]<0) clear=false;
+      if (clear) { best=cost; meeting=[left,left+gap]; }
+    }
+  }
+  // A third person waits to the right of the entrance. When the turns
+  // change, the previous speaker makes room on the left, not in their path.
+  if (meeting) {
+    for (const direction of [1,-1]) {
+      let seat = -1, cost = Infinity;
+      for (let cell=0; cell<exit.length; ++cell) {
+        const x=roomX(cell), y=roomY(cell);
+        if (exit[cell]<0 || (x-roomX(door))*direction<T+16 || y<MAT.y-T) continue;
+        const d=(x-roomX(door)-direction*88)**2 + (y-MAT.y)**2;
+        if (d<cost) { seat=cell; cost=d; }
+      }
+      if (seat<0) break;
+      meeting.push(seat);
+    }
+  }
+  const layout = { door, spots, exit, routes: spots.map(cell=>stepsTo(cell)),
+    meeting, greeting: meeting?.map(cell=>stepsTo(cell)), stepsTo };
   layouts.set(kind, layout);
   return layout;
 }
 
 // Finish the current edge before changing routes, even when the core orders
 // an exit mid-stride. Never round the actor to a tile or cut a corner.
-function walkIndoor(a, next, distance) {
+function walkIndoor(a, next, distance, blocked = null) {
   while (a.next != null || a.cell !== next[a.cell]) {
     const step = a.next ?? next[a.cell];
+    if (step < 0 || (blocked && blocked(step))) return true;
     const x = roomX(step), y = roomY(step), dx = x-a.x, dy = y-a.y;
     const left = Math.abs(dx) + Math.abs(dy);
     a.facing = dx ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
@@ -458,64 +491,132 @@ function walkIndoor(a, next, distance) {
 }
 
 let drawnAt = 0, drawnRoom = -1;
+function occupants(room) {
+  return state.people.map((p,i)=>({p,i}))
+    .filter(e=>!e.p.away && (e.p.inside===room || indoor.get(e.i)?.room===room));
+}
+
+// The camera interpolates one room every frame. All other rooms advance
+// once per simulation tick, including on the map. Merely redrawing costs no time.
+function advanceHiddenRooms() {
+  for (const [room,kind] of state.objects) {
+    if ((room===drawnRoom && !document.hidden) || !SPOTS[kind]) continue;
+    const group = occupants(room);
+    if (group.length) stepRoom(room,kind,group,STEP/1000);
+  }
+}
+
 function liveIndoors(kind, people) {
   const now = pausedAt ?? performance.now();
   const dt = drawnRoom === inside ? Math.min(0.05, Math.max(0, now - drawnAt) / 1000) : 0;
   drawnAt = now; drawnRoom = inside;
+  stepRoom(inside,kind,people,dt);
+}
+
+function stepRoom(room,kind,people,dt) {
   if (!people.length) return;
   const layout = roomLayout(kind);
+  const guest = kind === 2 && !night() && layout.meeting &&
+    people.find(({p,i})=>p.visit && p.inside===room && p.visit.host!==i &&
+      state.people[p.visit.host]?.inside===room && !state.people[p.visit.host].away);
+  const host = guest ? guest.p.visit.host : -1;
+  // Work host-first even when the guest has a smaller character ID.
+  const role = i => i===host ? 0 : i===guest.i ? 1 : 2;
+  if (guest) people.sort((a,b)=>role(a.i)-role(b.i));
   for (const { p, i } of people) {
     let a = indoor.get(i);
-    if (!a || a.room !== inside) {
+    if (!a || a.room !== room) {
       // A group arriving in one tick shares a door, not the same sprite position.
-      const x = roomX(layout.door), y = roomY(layout.door);
+      // After a reload mid-response the simulation has already seated them.
+      const resume = guest && guest.p.visit.phase && !moves[i]?.entering;
+      const start = resume ? layout.meeting[role(i)] ?? layout.door : layout.door;
+      const x = roomX(start), y = roomY(start);
       if (people.some(o => {
         const b = indoor.get(o.i);
-        return b?.room === inside && Math.abs(x-b.x)<T && Math.abs(y-b.y)<T;
+        return b?.room === room && Math.abs(x-b.x)<T && Math.abs(y-b.y)<T;
       })) continue;
-      a = { room: inside, kind, x, y, cell: layout.door, spot: -1, rest: 0, facing: 'up' };
+      a = { room, kind, x, y, cell: start, spot: -1, rest: 0, facing: 'up' };
       indoor.set(i, a);
     }
     // A departing actor is visual only, never selectable or part of a conversation.
-    a.leaving = p.inside !== inside;
+    a.leaving = p.inside !== room;
+    if (!guest || i===guest.i || i===host) a.yielding = false;
+    else if (a.greeting?.side===1) a.yielding = true;
+    a.greeting = null;
     if (a.leaving) {
       if (!walkIndoor(a, layout.exit, 145 * dt)) indoor.delete(i);
+      continue;
+    }
+    if (guest && layout.meeting[role(i)]!=null) {
+      const side = a.yielding && layout.meeting[3]!=null ? 3 : role(i);
+      const other = side ? host : guest.i;
+      const goal = layout.meeting[side];
+      if (side < 2) a.greeting = {other, side, ...guest.p.visit};
+      // Keep the guest on the mat until the host has cleared the narrow
+      // passage below the bed. Otherwise the two can lock each other out.
+      const partner = indoor.get(other);
+      if (side===1 && a.cell===layout.door && a.next==null && partner?.moving) {
+        a.moving = true;
+        continue;
+      }
+      const occupied = cell => people.some(o => {
+        if (o.i===i) return false;
+        const b=indoor.get(o.i);
+        if (!b || b.room!==room || b.leaving) return false;
+        return Math.abs(roomX(cell)-b.x)<T && Math.abs(roomY(cell)-b.y)<T ||
+          (b.next!=null && Math.abs(roomX(cell)-roomX(b.next))<T && Math.abs(roomY(cell)-roomY(b.next))<T);
+      });
+      // Route around a stationary partner instead of pushing through them.
+      let route = layout.greeting[side];
+      if (a.next==null && a.cell!==goal && occupied(route[a.cell])) {
+        const detour = layout.stepsTo(goal,occupied);
+        if (detour[a.cell]>=0) route=detour;
+      }
+      a.moving = walkIndoor(a,route,86*dt,occupied);
+      if (!a.moving) a.facing = side ? 'left' : 'right';
+      if (side>=2) a.spot = -1;
+      a.rest = 0;
       continue;
     }
     if (!a.moving) a.rest = Math.max(0, a.rest - dt);
     if (a.spot < 0 || (!a.moving && !a.rest)) {
       const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
-      const free = layout.spots.map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot);
+      const free = layout.spots.map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot &&
+        (!guest || layout.meeting.every(cell => Math.abs(roomX(cell)-roomX(layout.spots[k]))>=T ||
+          Math.abs(roomY(cell)-roomY(layout.spots[k]))>=T)));
       if (night() && kind === 2 && !taken.has(1)) a.spot = 1;
       else if (free.length) a.spot = free[Math.floor(Math.random() * free.length)];
       a.rest = 2.5 + Math.random() * 4;
     }
+    if (a.spot < 0) continue;
     a.moving = walkIndoor(a, layout.routes[a.spot], 70 * dt);
     if (!a.moving) a.facing = 'down';
   }
 }
-// Two people standing close talk, argue or flirt, depending on their bond.
-// Returns null when nobody is near, and '' while it is the other one's turn.
-function talk(i, people) {
-  const a = indoor.get(i);
-  for (const other of people) {
-    const b = indoor.get(other.i);
-    if (other.i === i || b.leaving || a.moving || b.moving || Math.hypot(a.x - b.x, a.y - b.y) > 100) continue;
-    const pair = state.pairs.find(x => (x.a === i && x.b === other.i) || (x.b === i && x.a === other.i));
-    a.facing = Math.abs(b.x - a.x) > 30 ? (b.x > a.x ? 'right' : 'left') : 'down';
-    if (pair?.fight) return 'Hmph…';
-    if (pair?.bond === 5) return 'Me alegra verte';
-    return (Math.floor(performance.now() / 2500) + (i > other.i)) % 2 ? `Oye, ${state.people[other.i].name}…` : '';
-  }
-  return null;
+// No relationship rolls or rewards here. The core owns both turns and the
+// outcome. Never play a response across furniture or from the doorway.
+function greeting(i) {
+  const a=indoor.get(i), v=a.greeting;
+  if (!v) return null;
+  const b=indoor.get(v.other);
+  if (!v.phase || a.moving || !b?.greeting || b.greeting.other!==i || b.moving ||
+      b.leaving || b.room!==a.room || a.y!==b.y || Math.abs(a.x-b.x)!==T+16) return '';
+  const speaker = v.phase===1 ? 1 : 0;
+  if (speaker!==v.side) return '';
+  const pair=state.pairs.find(x=>(x.a===i && x.b===v.other) || (x.b===i && x.a===v.other));
+  if (pair?.fight) return speaker ? '¿Todo bien…?' : 'Necesito un rato.';
+  if (!v.chatted) return speaker ? '¡Hola!' : '¡Buenas!';
+  if (pair?.bond===5) return speaker ? '¡Aquí estoy!' : '¡Te extrañé!';
+  return speaker ? '¡Ya llegué!' : '¡Qué gusto verte!';
 }
-function indoorThought(p, i, kind, people) {
+function indoorThought(p, i, kind) {
   const a = indoor.get(i);
-  if (a.moving) return '';
+  if (a.moving || (a.spot<0 && !a.greeting)) return '';
   if (night() && kind === 2) return 'Zzz…';
+  if (a.greeting) return greeting(i);
   if (p.worried) return 'Algo me preocupa…';
   if (p.hunger >= 60) return 'Tengo hambre';
-  return talk(i, people) ?? SPOTS[kind][a.spot][2];
+  return SPOTS[kind][a.spot]?.[2] ?? '';
 }
 // Text over a head, outlined and with no box behind it; long lines wrap.
 function speech(text, x, y) {
@@ -568,8 +669,7 @@ function drawRoom(house) {
   ctx.setTransform(2, 0, 0, 2, 0, 0);
   roomSurface(kind);
   drawMat();
-  const people = state.people.map((p, i) => ({ p, i }))
-    .filter(e => !e.p.away && (e.p.inside === inside || indoor.get(e.i)?.room === inside));
+  const people = occupants(inside);
   liveIndoors(kind, people);
   const visible = people.filter(({ i }) => indoor.get(i)?.room === inside);
   visible.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
@@ -579,8 +679,12 @@ function drawRoom(house) {
       sprite(p, x, y, a.facing, true);
       return;
     }
-    a.line = indoorThought(p, i, kind, visible);
-    paintPerson(i, x, y, a.facing, a.moving);
+    const line = indoorThought(p, i, kind);
+    if (line && a.greeting && line !== a.line) a.nodAt = pausedAt ?? performance.now();
+    a.line = line;
+    // A small nod on the speaking turn; no animation clock while paused.
+    const nod = a.greeting && a.line && (pausedAt ?? performance.now()) - a.nodAt < 240;
+    paintPerson(i, x, y + (nod ? 2 : 0), a.facing, a.moving);
   });
   // Drawn after everyone, so nobody stands on top of the words.
   visible.forEach(({ i }) => { const a = indoor.get(i); if (a.line) speech(a.line, Math.round(a.x) + 16, Math.round(a.y) - 28); });
@@ -1255,7 +1359,7 @@ function panel() {
   if (cardFor !== selected) { cardFor = selected; switchPage(); }
   const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
   const key = JSON.stringify([open, selected, urgent, page, p && [
-    p.favorites, p.closest, p.hunger, p.happiness, p.snacks, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
+    p.favorites, p.closest, p.tasted, p.hunger, p.happiness, p.snacks, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
   ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.face, x.outfit, x.away > 0])]);
   if (key === shown) return;
   shown = key;
@@ -1290,13 +1394,21 @@ function panel() {
   const withIcon = picture => row.children[row.children.length-1].append(picture);
   const menuFoods = FOODS.concat(state.recipes);
   const snacks = (p.snacks || []).filter(id=>id>=0);
+  const dishIcon = id => {
+    withIcon(foodIcon(id));
+    // Unknown and neutral are different states.
+    if (p.tasted & (1 << id)) {
+      const label = ['Detesta','No le gusta','Neutral','Le gusta','Le encanta'][p.reactions[id]+2];
+      withIcon(node('small', label));
+    }
+  };
   const food = (gift=false) => menuFoods.forEach((name, id) => {
     const qty = state.pantry[id];
     if (!(qty > 0)) return;
     option(name + ' ×' + qty, () => gift
       ? use(api.isla_gift_food(selected,id), 'Lo guardará para cuando tenga hambre.', 'No hay espacio para más comida.')
       : use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
-    withIcon(foodIcon(id));
+    dishIcon(id);
   });
   // Gift numbers follow the core: new outfits first, then the objects.
   const give = (id, name, message, picture) => {
@@ -1320,7 +1432,7 @@ function panel() {
       const first=snacks[0];
       option('Servir '+menuFoods[first]+' · suyo', () =>
         use(api.isla_eat_gift(selected), () => mealReaction(selected,first), 'Ya comió suficiente hoy.'));
-      withIcon(foodIcon(first));
+      dishIcon(first);
     }
     food();
   }

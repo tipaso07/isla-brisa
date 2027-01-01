@@ -76,8 +76,8 @@ struct Character {
     int mealsToday = 0;
     int away = 0;           // hours left on a trip; 0 means on the island
     bool travelled = false; // one trip per day
-    std::array<int, kFoodCount> taste{}; // -2 hates .. 2 loves
-    int tasted = 0; // bits for served foods, including player recipes
+    std::array<int, kFoodCount + kMaxRecipes> taste{}; // -2 hates .. 2 loves
+    int tasted = 0; // bits for eaten foods, including player recipes
 };
 
 // A new dish mixes two base foods.
@@ -114,6 +114,7 @@ public:
     int romance(int from, int to) const;    // 0 .. 100
     int partner(int id) const;              // -1 if single
     bool fighting(int a, int b) const;
+    bool sleepingHours() const { return hour_ % 24 >= 22 || hour_ % 24 < 7; }
     Want want(int id) const;
 
     // The map calls this when two characters are next to each other.
@@ -159,7 +160,9 @@ public:
     bool load(Reader& in);
 
 private:
-    int flavor(const Character& c, int food) const;
+    int discover(Character& c, int food);
+    friend class Game;
+    void limitOfflineXp(int hours, int before);
     struct Link {
         int friendship = 0;
         int romance = 0;

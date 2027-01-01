@@ -751,3 +751,107 @@ test('el catálogo completo expone 29 cortes y no inventa un séptimo tono en lo
   assert.equal(g.run('editing.face[3]'),0);
   assert.equal(g.run('state.people[0].outfit'),0);
 });
+
+// A narrow bed across the middle leaves a clear strip near the lower wall.
+function visitRoom() {
+  const g = game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=g.people[1].inside=17;
+  g.people[0].home=17;
+  g.people[1].visit={host:0,phase:0,chatted:false};
+  g.run(`art.room2={}; globalThis.ROOM_BLOCKS={2:[[94,73,146,118]]};
+         inside=17;refresh(true)`);
+  return g;
+}
+
+test('visita sin ficha: rodean la cama, se miran, toman turnos y siguen su rutina',()=>{
+  const g=visitRoom();
+  for (let k=1;k<=140;k++) {
+    g.frame(k*50);
+    const [a,b]=g.run('[indoor.get(0), indoor.get(1)]');
+    for(const o of [a,b]) if(o) assert.ok(o.x+32<=188 || o.x>=292 || o.y+32<=146 || o.y>=236);
+    if (b) assert.ok(Math.abs(a.x-b.x)>=32 || Math.abs(a.y-b.y)>=32);
+  }
+  const pose=()=>g.run('JSON.stringify([indoor.get(0),indoor.get(1)])');
+  assert.equal(g.run('indoor.get(0).facing==="right" && indoor.get(1).facing==="left"'),true);
+  assert.equal(g.run('indoor.get(1).x-indoor.get(0).x'),48);
+  assert.equal(g.run('indoor.get(0).y===indoor.get(1).y && !indoor.get(0).line && !indoor.get(1).line'),true);
+  g.people[1].visit={host:0,phase:1,chatted:true};
+  g.run('refresh(true)');
+  assert.equal(g.run('!indoor.get(0).line && !!indoor.get(1).line'),true);
+  const before=pose();
+  g.run('leaveRoom();renderView();inside=17;draw();renderView()');
+  assert.equal(pose(),before);
+  g.data.pairs=[{a:1,b:0,fight:true}];
+  g.people[1].visit.phase=2;
+  g.run('refresh(true)');
+  assert.equal(g.run('indoor.get(0).line'), 'Necesito un rato.');
+  assert.equal(g.run('indoor.get(1).line'), '');
+  delete g.people[1].visit;
+  g.run('refresh(true)');
+  g.frame(7050);
+  assert.equal(g.run('[0,1].every(i=>!indoor.get(i).greeting && indoor.get(i).moving)'),true);
+});
+
+test('sin mirar la casa siguen los pasos; al volver no reinician desde el tapete',()=>{
+  const g=visitRoom();
+  g.run('leaveRoom();renderView();for(let j=0;j<9;j++)refresh(true)');
+  const pose=g.run('indoor.get(0).cell');
+  assert.notEqual(pose,g.run('roomLayout(2).door'));
+  g.people[1].visit.phase=2;
+  g.run('inside=17;refresh(true)');
+  assert.equal(g.run('indoor.get(0).cell'),pose);
+  assert.equal(g.run('!!indoor.get(0).line && !indoor.get(1).line'),true);
+  g.people[0].inside=-1;
+  delete g.people[1].visit;
+  g.run('refresh(true)');
+  assert.equal(g.run('indoor.get(0).leaving && !indoor.get(1).greeting'),true);
+});
+
+test('dos visitas toman turnos sin bloquearse en el pasillo ni amontonarse',()=>{
+  const g=visitRoom();
+  g.people.push({...g.people[0],name:'Nora',home:19});
+  for (let k=1;k<=280;k++) {
+    if(k===10) g.run('refresh(true)');
+    if(k===141) {
+      g.people[2].visit=g.people[1].visit;
+      delete g.people[1].visit;
+      g.run('refresh(true)');
+    }
+    g.frame(50*k);
+    const actors=g.run('Array.from(indoor.values())');
+    for(let i=0;i<actors.length;i++) for(let j=0;j<i;j++)
+      assert.ok(Math.abs(actors[i].x-actors[j].x)>=32 || Math.abs(actors[i].y-actors[j].y)>=32);
+    if(k===140 || k===280) {
+      const guest=k===140?1:2;
+      assert.equal(actors.length,3);
+      assert.equal(g.run('indoor.get(0).greeting.other'),guest);
+      assert.equal(g.run('indoor.get('+guest+').moving'),false);
+    }
+  }
+});
+
+test('una respuesta guardada en curso no empieza otra vez en la entrada',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=g.people[1].inside=17;
+  g.people[0].visit={host:1,phase:2,chatted:true};
+  g.run('inside=17;refresh()');
+  assert.equal(g.run('indoor.get(1).cell===roomLayout(2).meeting[0] && !!indoor.get(1).line'),true);
+  assert.equal(g.run('indoor.get(0).cell===roomLayout(2).meeting[1] && !indoor.get(0).line'),true);
+  g.data.hour=22;
+  g.run('refresh(true)');
+  assert.equal(g.run('!indoor.get(0).greeting && !indoor.get(1).greeting'),true);
+});
+
+test('el sabor neutral se recuerda y no revela platos sin probar de otro vecino',()=>{
+  const g=game(), el=g.elements;
+  Object.assign(g.people[0],{tasted:1,reactions:[0,0,1]});
+  g.run('refresh(); selected=0;renderView()');
+  el.actionsBtn.onclick();el.choices.children[1].onclick();
+  assert.equal(el.choices.children[1].children.some(c=>c.text==='Neutral'),true);
+  assert.equal(el.choices.children[2].children.some(c=>c.text==='Le gusta'),false);
+  g.run('selected=1;renderView()');
+  el.actionsBtn.onclick();el.choices.children[1].onclick();
+  assert.equal(el.choices.children[1].children.some(c=>c.text==='Neutral'),false);
+});

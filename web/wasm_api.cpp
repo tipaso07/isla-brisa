@@ -169,7 +169,15 @@ API(isla_state) const char* isla_state() {
              ",\"openTo\":" + num(p.openTo) + ",\"traits\":[" + num(p.personality.energy) + "," +
              num(p.personality.talk) + "," + num(p.personality.expression) + "," + num(p.personality.decision) +
              "],\"face\":[" + num(aFace.skin) + "," + num(aFace.eyes) + "," + num(aFace.hair) + "," + num(aFace.color) +
-             "],\"snacks\":" + ids(c.snacks); // Only tasted foods are visible, never the secret preferences.
+             "],\"snacks\":" + ids(c.snacks);
+        s += ",\"tasted\":" + num(c.tasted);
+        const Game::Visit& visit = game->visit(i);
+        if (visit.host >= 0) {
+            const int phase = visit.elapsed < Game::kApproach ? 0 :
+                visit.elapsed < Game::kApproach + Game::kTurn ? 1 : 2;
+            s += ",\"visit\":{\"host\":" + num(visit.host) + ",\"phase\":" + num(phase) +
+                 ",\"chatted\":" + num(visit.chatted) + "}";
+        }
         s += ",\"favorites\":" + ids(t.favorites(i)) + ",\"closest\":" + ids(t.closest(i));
         s += ",\"reactions\":[";
         for (int n = 0; n < kFoodCount + static_cast<int>(t.recipes().size()); ++n) {

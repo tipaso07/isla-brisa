@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: fase 3 (interfaz táctil y mando).** La corrección de Select ya está en `main` desde `12ab8e19`. Las dos pruebas de dispositivo quedan pendientes hasta tener el ESP32-S3. Podemos avanzar en la laptop sin dar por validada la placa.
+**Punto de corte: fase 4 (visitas).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. Falta la revisión visual en la laptop. Las dos pruebas de la fase 3 con el ESP32-S3 y el mando siguen pendientes hasta tener el dispositivo.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -13,7 +13,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 1. Selección | Selección por posición visible y orden de dibujo, separada de la simulación y el guardado. Pruebas de toque, zoom, arrastre y pinza. | Verificar el movimiento con los gráficos locales. |
 | 2. Isla | Isla inicial con tres casas, tienda y plaza protegida. Cámara, costa, mar animado y zoom sin botones permanentes. | Comprobar con los PNG locales la costa al crecer, las puertas y los árboles. |
 | 3. Interfaz | Menú Guardar / Lápiz / Retrato, carrusel, editor de vecinos, ficha con Regalar y Acciones, editor de isla por categorías con vista previa, mover y deshacer. Teclado en pantalla y controles web. | Las dos comprobaciones de hardware de la lista siguiente. |
-| 4. Visitas | Hay visitas, movimientos interiores y lógica social. | Revisar encuentros, rutas, miradas, reacciones y vuelta a la rutina. Los diálogos completos se dejan para después de ampliar las ubicaciones. |
+| 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 
 ### Fase 3: estado de las tres tareas finales
@@ -22,9 +22,9 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 2. **Pendiente hasta tener el ESP32-S3: pantalla.** Revisar todas las pantallas a 480 × 320 con los gráficos locales. Probar nombres largos y listas de varias páginas. Comprobar que los textos, botones y zonas táctiles quepan y no se superpongan.
 3. **Pendiente hasta tener el ESP32-S3: controles.** Hacer un recorrido solo con la pantalla táctil y repetirlo solo con el mando físico: crear vecinos, recorrer la isla, visitar, editar un vecino, construir, guardar y volver a cargar. Probar Select tras cambiar de vecino con L1/R1, volver con B y reconectar el mando.
 
-**Próximo paso en la laptop:** revisar la fase 4 sin implementar todavía los diálogos. Primero identifica qué hacen `core/src/game.cpp`, `core/src/town.cpp`, `web/wasm_api.cpp` y `web/app.js` durante una visita. Propón un primer cambio pequeño para que dos vecinos se acerquen, se miren y retomen su rutina sin atravesar muebles. No dupliques las reglas sociales. El nombre del jugador, las frases por ánimo y lugar y las conversaciones espontáneas siguen en `docs/PLAN.md` para después de ampliar las ubicaciones.
+**Próximo paso en la laptop:** compilar la web local y observar una visita desde el mapa y desde la casa. Entrar y salir varias veces sin abrir fichas: no debe reiniciarse la llegada ni repetirse la recompensa. Verificar con dos y tres vecinos, viaje del dueño, noche, salida por el tapete y F5 a mitad del saludo. Revisar también el primer bocado de una receta propia y que el vecino se mueva mientras se observa otra casa. Todavía no implementar diálogos personalizados ni iniciar la fase 5 sin cerrar estas pruebas.
 
-**Últimas pruebas en el punto de corte:** pasaron 42 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
+**Últimas pruebas en el punto de corte:** pasaron 51 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
 
 ## Antes de tocar código
 

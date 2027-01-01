@@ -89,9 +89,13 @@ bool Game::ownerInside(int house) const {
 void Game::sendVisitorsOut() {
     for (Walker& w : walkers_) {
         const Object* o = object(w.actor.inside);
-        if (o && o->kind == Kind::House && o->id != w.home && !ownerInside(o->id)) {
+        if (o && o->kind == Kind::House && o->id != w.home &&
+            (!ownerInside(o->id) || town_.sleepingHours() ||
+             (w.visit.host >= 0 && walkers_[w.visit.host].actor.inside != o->id))) {
             w.actor.pos = Map::door(*o);
             w.actor.inside = kNoObject;
+            w.outside = 32;
+            w.visit = {};
         }
     }
 }
@@ -124,11 +128,13 @@ void Game::decide(int id) {
         return from.empty() ? nullptr : from[random(static_cast<int>(from.size()))];
     };
     const int roll = random(100);
-    if (want == Want::Eat) {
-        target = pick(shops);
-    } else if (want == Want::Rest) {
+    if (want == Want::Rest) {
         target = object(w.home);
-    } else if (roll < 12) {
+    } else if (w.outside > 0) {
+        target = nullptr; // keep walking before another daytime stop
+    } else if (want == Want::Eat) {
+        target = pick(shops);
+    } else if (roll < 9) {
         target = object(w.home);
     } else if (roll < (want == Want::Company ? 60 : 22)) {
         target = pick(visits);
@@ -147,15 +153,15 @@ void Game::move(int id) {
     Walker& w = walkers_[id];
     if (town_.character(id).away) return;
     if (w.actor.inside != kNoObject) {
+        if (w.actor.inside == w.home && town_.want(id) == Want::Rest) return;
         if (--w.wait > 0) return;
-        if (w.actor.inside == w.home && town_.want(id) == Want::Rest) {
-            w.wait = 30; // sleeping at home
-            return;
-        }
         if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
         w.actor.inside = kNoObject;
+        w.visit = {};
+        w.outside = 30 + random(31);
         return;
     }
+    if (w.outside > 0) --w.outside;
     if (w.path.empty() && w.goal != kNoObject) {
         const Object* o = object(w.goal);
         w.goal = kNoObject;
@@ -166,7 +172,8 @@ void Game::move(int id) {
             const bool welcome = o->kind != Kind::House || ownerInside(o->id);
             if (mine || (welcome && inside < kRoomCapacity)) {
                 w.actor.inside = o->id;
-                w.wait = 30 + random(60);
+                w.wait = o->kind == Kind::House ? 26 + random(20) : 10 + random(11);
+                w.visit = {};
                 if (o->kind == Kind::Shop && town_.character(id).hunger >= 40) {
                     town_.feed(id, random(kFoodCount + static_cast<int>(town_.recipes().size())));
                 }
@@ -186,32 +193,87 @@ void Game::move(int id) {
     w.path.erase(w.path.begin());
 }
 
+void Game::meetings() {
+    const int count = town_.size();
+    for (int guest = 0; guest < count; ++guest) {
+        Walker& w = walkers_[guest];
+        Visit& v = w.visit;
+        const int room = w.actor.inside;
+        if (room == kNoObject || room == w.home || v.elapsed == kEnd) continue;
+        const Object* o = object(room);
+        if (!o || o->kind != Kind::House) continue;
+        if (v.host < 0) {
+            // Reserve both participants. A third arrival waits for its turn.
+            bool busy = false;
+            for (const Walker& other : walkers_)
+                if (other.actor.inside == room && other.visit.host >= 0) busy = true;
+            if (busy) continue;
+            for (int i = 0; i < count; ++i) {
+                Walker& host = walkers_[i];
+                if (host.home != room || host.actor.inside != room) continue;
+                v.host = i;
+                if (w.wait < kEnd + 3) w.wait = kEnd + 3;
+                if (host.wait < kEnd + 3) host.wait = kEnd + 3;
+                break;
+            }
+        }
+        if (v.host < 0) continue;
+        const Walker& host = walkers_[v.host];
+        if (host.actor.inside != room || host.home != room) {
+            v = {-1, kEnd, false};
+            continue;
+        }
+        // Only this transition may award social progress. An exhausted pair
+        // can still exchange a nod without another chat, reward or milestone.
+        if (++v.elapsed == kApproach) v.chatted = town_.chat(v.host, guest);
+        if (v.elapsed == kEnd) v.host = -1;
+    }
+}
+
 void Game::tick() {
+    step();
+    collectXp();
+}
+
+void Game::step() {
     if (++ticks_ >= kTicksPerHour) {
         ticks_ = 0;
         town_.passHour();
+        const int clock = town_.hour() % 24;
+        if (clock == 22 || clock == 7) {
+            forgetRoutes();
+            for (Walker& w : walkers_) {
+                if (w.actor.inside == kNoObject) continue;
+                w.wait = clock == 7 ? 1 : 2;
+            }
+        }
     }
     const int count = static_cast<int>(walkers_.size());
     for (int i = 0; i < count; ++i) move(i);
     sendVisitorsOut();
+    meetings();
     for (int a = 0; a < count; ++a) {
         for (int b = a + 1; b < count; ++b) {
             const Actor& x = walkers_[a].actor;
             const Actor& y = walkers_[b].actor;
+            if (x.inside != kNoObject || y.inside != kNoObject) {
+                if (x.inside != y.inside) continue;
+                const Object* room = object(x.inside);
+                if (!room || room->kind == Kind::House) continue;
+            }
             const int dx = x.pos.x - y.pos.x;
             const int dy = x.pos.y - y.pos.y;
-            const bool together =
-                x.inside != kNoObject || y.inside != kNoObject
-                    ? x.inside == y.inside
-                    : dx * dx + dy * dy <= 1;
-            if (together && random(8) == 0) town_.chat(a, b);
+            if (dx * dx + dy * dy <= 1 && random(8) == 0) town_.chat(a, b);
         }
     }
-    collectXp();
 }
 
 void Game::catchUp(int hours) {
-    town_.catchUp(hours);
+    if (hours <= 0) return;
+    if (hours > kMaxOfflineHours) hours = kMaxOfflineHours;
+    const int before = town_.takeXp();
+    for (int i = 0; i < hours * kTicksPerHour; ++i) step();
+    town_.limitOfflineXp(hours, before);
     collectXp();
 }
 
@@ -270,6 +332,7 @@ bool Game::travel(int id) {
     Walker& w = walkers_[id];
     if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
     w.actor.inside = kNoObject;
+    w.visit = {};
     w.path.clear();
     w.goal = kNoObject;
     sendVisitorsOut();
@@ -280,7 +343,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(10); // civil birth dates instead of ages, more appearance layers
+    out.put(11); // learned recipes and live house visits
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -293,13 +356,20 @@ std::string Game::save() const {
         out.put(w.home);
     }
     town_.saveItems(out);
+    for (const Walker& w : walkers_) {
+        out.put(w.outside);
+        out.put(w.visit.host);
+        out.put(w.visit.elapsed);
+        out.put(w.visit.chatted);
+    }
+    out.put(11);
     return out.data;
 }
 
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    const int version = static_cast<int>(in.get(6, 10));
+    const int version = static_cast<int>(in.get(6, 11));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
@@ -311,7 +381,25 @@ bool Game::load(const std::string& data) {
         w.wait = static_cast<int>(in.get(-1000, 1000));
         w.home = static_cast<int>(in.get(kNoObject, 1000000));
     }
-    if (!next.town_.loadItems(in, version) || !in.done()) return false;
+    if (!next.town_.loadItems(in, version)) return false;
+    if (version >= 11) {
+        for (Walker& w : next.walkers_) {
+            w.outside = static_cast<int>(in.get(0, 60));
+            Visit& v = w.visit;
+            v.host = static_cast<int>(in.get(-1, next.town_.size()-1));
+            v.elapsed = static_cast<int>(in.get(0, kEnd));
+            v.chatted = in.get(0, 1) != 0;
+            if (!in.ok() || (v.chatted && v.elapsed < kApproach)) return false;
+            if (v.host >= 0) {
+                const Walker& host = next.walkers_[v.host];
+                if (v.elapsed == 0 || v.elapsed == kEnd || w.actor.inside == kNoObject ||
+                    w.actor.inside == w.home || host.home != w.actor.inside ||
+                    host.actor.inside != w.actor.inside) return false;
+            } else if (v.elapsed != 0 && v.elapsed != kEnd) return false;
+        }
+        if (in.get(11, 11) != 11) return false;
+    }
+    if (!in.ok() || !in.done()) return false;
     *this = next;
     return true;
 }
