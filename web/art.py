@@ -62,7 +62,7 @@ ROOMS = {
 SHADOW, SHADE = (167, 151, 150, 255), (35, 25, 40, 75)
 
 
-def room(wall, floor, furniture):
+def room(wall, floor, furniture, blocks=None):
     tiles = load('Room_Builder_16x16.png')
     sheets = {name: load(f'{name}_16x16.png') for name, *_ in furniture}
     if tiles is None or None in sheets.values():
@@ -82,7 +82,14 @@ def room(wall, floor, furniture):
         piece = piece.crop(piece.getbbox())
         # The furniture's shadow is painted solid; let the room's own floor show through it.
         piece.putdata([SHADE if px == SHADOW else px for px in piece.getdata()])
-        picture.alpha_composite(piece, (centre - piece.width // 2, bottom - piece.height))
+        x, y = centre - piece.width // 2, bottom - piece.height
+        picture.alpha_composite(piece, (x, y))
+        if blocks is not None:
+            # Same trimmed sprite and origin as the drawing. Shadows are floor, not furniture.
+            solid = piece.getchannel('A').point(lambda a: 255 if a > SHADE[3] else 0).getbbox()
+            if solid:
+                left, top, right, base = solid
+                blocks.append((x + left, y + top, x + right, y + base))
     return picture
 
 
@@ -164,7 +171,7 @@ def character_layers(add):
     return True
 
 
-def collect():
+def collect(room_blocks=None):
     art = {}
 
     def add(key, image, trim=True):
@@ -205,7 +212,11 @@ def collect():
     add('cafe', single('City_Props', 'Kiosk_Coffee_Cup'))
     add('workshop', single('Villas', 'Tree_House_House_1'))
     for kind, design in ROOMS.items():
-        add(f'room{kind}', room(*design), trim=False)
+        blocks = []
+        image = room(*design, blocks=blocks)
+        add(f'room{kind}', image, trim=False)
+        if room_blocks is not None and image is not None:
+            room_blocks[kind] = blocks
     # Do not substitute pre-dressed sheets: they tie clothing to appearance.
     character_layers(add)
     return art

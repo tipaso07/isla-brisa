@@ -297,6 +297,89 @@ test('armario personal: regalar no viste, cambiar no modifica el look', () => {
   assert.deepEqual(g.counts(),[2,4]);
 });
 
+test('la ruta de ida y vuelta rodea la cama, incluso si sale a mitad de un paso', () => {
+  for (const turnBack of [false,true]) {
+    const g=game();
+    g.data.objects=[[17,2,2,1]];
+    g.people[0].inside=17;
+    // A bed blocks the straight line to the mirror. Coordinates are source pixels.
+    g.run(`art.room2={}; globalThis.ROOM_BLOCKS={2:[[94,73,146,118]]};
+      Math.random=()=>0.4; inside=17; refresh(true);`);
+    assert.equal(g.run('indoor.get(0).spot'),2);
+    let last=[224,272], leaving=false, finished=false;
+    for (let frame=1;frame<=240;frame++) {
+      g.frame(frame*50);
+      const a=g.run('indoor.get(0)');
+      if (!a) { finished=true; break; }
+      assert.ok(a.x+32<=188 || a.x>=292 || a.y+32<=146 || a.y>=236);
+      const speed=leaving?145:70;
+      assert.ok(Math.abs(last[0]-a.x)+Math.abs(last[1]-a.y)<=speed*0.05+1e-6);
+      last=[a.x,a.y];
+      if (!leaving && (turnBack ? frame===27 : !a.moving)) {
+        if (!turnBack) assert.ok(a.y<146 && a.x<188);
+        g.people[0].inside=-1; g.run('refresh(true)');
+        leaving=true;
+        assert.equal(g.run('visiblePeople.some(e=>e.i===0)'),false);
+      }
+    }
+    assert.ok(leaving && finished);
+    assert.ok(g.run('onMat('+last[0]+'+16,'+last[1]+'+24)'));
+  }
+});
+
+test('los puntos de interés y el tapete están conectados en cada interior sin gráficos',()=>{
+  const g=game();
+  for (const kind of [2,3,5,6]) {
+    assert.equal(g.run(`(()=>{
+      const {door,spots,exit,routes}=roomLayout(${kind});
+      return new Set([door,...spots]).size===spots.length+1 &&
+        spots.every((cell,i)=>exit[cell]>=0 && routes[i][door]>=0);
+    })()`),true);
+  }
+});
+
+test('cada vecino conserva su paso en su habitación; una salida real sí borra la posición',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1],[18,2,10,1]];
+  g.people[0].inside=17;g.people[1].inside=18;
+  g.run('inside=17;refresh(true)');
+  for (let n=1;n<=17;n++) g.frame(50*n);
+  const pose=()=>g.run('JSON.stringify(indoor.get(0))');
+  const before=pose();
+  assert.equal(g.run('indoor.get(0).moving'),true);
+  g.tapAt(480,600);
+  g.run('inside=18;draw()');g.frame(3300);
+  assert.equal(g.run('visiblePeople.length===1 && visiblePeople[0].i===1'),true);
+  g.run('leaveRoom();renderView()');g.frame(9100);
+  g.run('inside=17;draw()');
+  assert.equal(pose(),before);
+  g.frame(9150);
+  assert.notEqual(pose(),before);
+  g.run('leaveRoom();renderView()');
+  g.people[0].inside=-1;g.run('refresh(true)');
+  assert.equal(g.run('indoor.has(0)'),false);
+  g.people[0].inside=17;g.run('refresh(true);inside=17;draw()');
+  assert.equal(g.run('indoor.get(0).y'),g.run('MAT.y'));
+  assert.deepEqual(g.counts(),[0,5]);
+});
+
+test('cuando llegan juntos esperan a que se despeje la puerta y reservan destinos distintos',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=g.people[1].inside=17;
+  g.run('inside=17;Math.random=()=>0;refresh(true)');
+  assert.equal(g.run('visiblePeople.length'),1);
+  for(let n=1;n<=15;n++) g.frame(n*50);
+  assert.equal(g.run('visiblePeople.length'),2);
+  assert.equal(g.run('indoor.get(0).spot!==indoor.get(1).spot'),true);
+  g.people[1].inside=-1;
+  g.run('refresh(true);leaveRoom();draw()');
+  assert.equal(g.run('indoor.has(0) && !indoor.has(1)'),true);
+  g.data.objects=[];
+  g.run('refresh()');
+  assert.equal(g.run('indoor.size'),0);
+});
+
 test('el paso por la puerta no duplica al vecino, la salida alcanza el felpudo', () => {
   const g=game();
   g.data.objects=[[17,2,2,1]];

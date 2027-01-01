@@ -23,9 +23,11 @@ subprocess.run(
     check=True)
 
 wasm = base64.b64encode((DIST / 'isla.wasm').read_bytes()).decode()
-pictures = art.collect()
+room_blocks = {}
+pictures = art.collect(room_blocks)
 print(len(pictures), 'sprites')
 script = f"const WASM_BASE64='{wasm}';\nconst ART={json.dumps(pictures)};\n"
+script += f"const ROOM_BLOCKS={json.dumps(room_blocks)};\n"
 script += (WEB / 'app.js').read_text(encoding='utf-8')
 # Both fonts are OFL (see web/fonts) and travel inside the page, so it works offline.
 # Silkscreen only supplies the digits: Pixelify's 2 and 5 are hard to tell apart when small.

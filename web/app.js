@@ -184,6 +184,14 @@ let moves = [], tickedAt = 0;
 const FACING = { right: 0, up: 1, left: 2, down: 3 };
 // Remembers where each character came from, to slide and animate the walk.
 function track(advanced) {
+  // Closing the camera is not a departure. Forget only actors whose visit has
+  // ended, except for the walk to the mat in the room we are still watching.
+  for (const [i, a] of indoor) {
+    const p = state.people[i];
+    const departing = a.room === inside && p?.inside < 0;
+    if (!p || p.away || (p.inside !== a.room && !departing) ||
+        !state.objects.some(o => o[0] === a.room && o[1] === a.kind)) indoor.delete(i);
+  }
   state.people.forEach((p, i) => {
     const m = moves[i] || { x: p.x, y: p.y, facing: 'down' };
     const outdoors = p.inside < 0 && !p.away;
@@ -376,47 +384,114 @@ function drawMat() {
     for (let x=0;x<16;x++) if (dyes[row[x]]) rect(MAT.x+4*x,256+4*y,4,4,dyes[row[x]]);
   });
 }
-let drawnAt = 0;
+// Only the walk animation uses this grid. The core still owns the visit and its duration.
+// Coordinates are the top left of the 32 x 32 ground cell, not the top of the hair.
+const ROOM_STEP = 8, ROOM_COLS = 480 / ROOM_STEP;
+const roomX = cell => cell % ROOM_COLS * ROOM_STEP;
+const roomY = cell => Math.floor(cell / ROOM_COLS) * ROOM_STEP;
+const shelves = [126, 298]; // The same two bookcases drawn by the no-pack renderer.
+const layouts = new Map();
+function roomLayout(kind) {
+  if (layouts.has(kind)) return layouts.get(kind);
+  const packed = !!art['room'+kind];
+  // Sprite boxes use the 240 x 160 source image. The web room is drawn at twice that size.
+  const blocks = packed ? ROOM_BLOCKS[kind].map(box => box.map(v => v * 2))
+    : shelves.map(x => [x-2,36,x+54,80]);
+  const floor = new Uint8Array(ROOM_COLS * (320 / ROOM_STEP));
+  const door = MAT.y / ROOM_STEP * ROOM_COLS + (MAT.x + (MAT.w-T)/2) / ROOM_STEP;
+  for (let cell=0; cell<floor.length; ++cell) {
+    const x = roomX(cell), y = roomY(cell);
+    if (x+T > 480 || y+T > 320 || y < (packed ? 80 : 68)) continue;
+    floor[cell] = !blocks.some(([l,t,r,b]) => x < r && x+T > l && y < b && y+T > t);
+  }
+
+  // One breadth-first search per destination, never per frame. Each entry is the
+  // next step towards that destination. Blocked borders prevent row wrapping.
+  function stepsTo(goal) {
+    const next = new Int16Array(floor.length).fill(-1), queue = [goal];
+    next[goal] = goal;
+    for (let n=0; n<queue.length; n++) {
+      const cell = queue[n];
+      for (const other of [cell-1, cell+1, cell-ROOM_COLS, cell+ROOM_COLS]) {
+        if (!floor[other] || next[other] !== -1) continue;
+        next[other] = cell;
+        queue.push(other);
+      }
+    }
+    return next;
+  }
+  // A point of interest may be on the bed or counter itself. Stand beside it,
+  // on a distinct tile connected to the mat, not in an isolated pocket.
+  const exit = stepsTo(door), spots = [];
+  for (const [x,y] of SPOTS[kind]) {
+    let best = door, distance = Infinity;
+    for (let cell=0; cell<exit.length; cell++) {
+      if (exit[cell] < 0 || cell === door || spots.includes(cell)) continue;
+      const d = (roomX(cell)-x)**2 + (roomY(cell)-y)**2;
+      if (d < distance) { best = cell; distance = d; }
+    }
+    spots.push(best);
+  }
+  const layout = { door, spots, exit, routes: spots.map(stepsTo) };
+  layouts.set(kind, layout);
+  return layout;
+}
+
+// Finish the current edge before changing routes, even when the core orders
+// an exit mid-stride. Never round the actor to a tile or cut a corner.
+function walkIndoor(a, next, distance) {
+  while (a.next != null || a.cell !== next[a.cell]) {
+    const step = a.next ?? next[a.cell];
+    const x = roomX(step), y = roomY(step), dx = x-a.x, dy = y-a.y;
+    const left = Math.abs(dx) + Math.abs(dy);
+    a.facing = dx ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+    if (left > distance) {
+      a.next = step;
+      a.x += Math.sign(dx) * distance;
+      a.y += Math.sign(dy) * distance;
+      return true;
+    }
+    a.x = x; a.y = y; a.cell = step; a.next = null;
+    distance -= left;
+  }
+  return false;
+}
+
+let drawnAt = 0, drawnRoom = -1;
 function liveIndoors(kind, people) {
-  const now = pausedAt ?? performance.now(), dt = Math.min(0.05, Math.max(0, now - drawnAt) / 1000);
-  drawnAt = now;
-  const night = state.hour % 24 >= 22 || state.hour % 24 < 7;
+  const now = pausedAt ?? performance.now();
+  const dt = drawnRoom === inside ? Math.min(0.05, Math.max(0, now - drawnAt) / 1000) : 0;
+  drawnAt = now; drawnRoom = inside;
+  if (!people.length) return;
+  const layout = roomLayout(kind);
   for (const { p, i } of people) {
     let a = indoor.get(i);
     if (!a || a.room !== inside) {
-      a = { room: inside, x: MAT.x + MAT.w / 2 - 16, y: MAT.y + 4, spot: -1, until: 0, facing: 'up' };
+      // A group arriving in one tick shares a door, not the same sprite position.
+      const x = roomX(layout.door), y = roomY(layout.door);
+      if (people.some(o => {
+        const b = indoor.get(o.i);
+        return b?.room === inside && Math.abs(x-b.x)<T && Math.abs(y-b.y)<T;
+      })) continue;
+      a = { room: inside, kind, x, y, cell: layout.door, spot: -1, rest: 0, facing: 'up' };
       indoor.set(i, a);
     }
     // A departing actor is visual only, never selectable or part of a conversation.
-    if (p.inside !== inside) {
-      a.leaving = true;
-      const dx = MAT.x + MAT.w / 2 - 16 - a.x, dy = MAT.y + 2 - a.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance <= 1) { indoor.delete(i); continue; }
-      const step = Math.min(distance, 145 * dt);
-      a.x += dx / distance * step;
-      a.y += dy / distance * step;
-      a.moving = true;
-      a.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : 'down';
+    a.leaving = p.inside !== inside;
+    if (a.leaving) {
+      if (!walkIndoor(a, layout.exit, 145 * dt)) indoor.delete(i);
       continue;
     }
-    a.leaving = false;
-    const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
-    if (a.spot < 0 || (!a.moving && now > a.until)) {
-      const free = SPOTS[kind].map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot);
-      a.spot = night && kind === 2 && !taken.has(1) ? 1 : free[Math.floor(Math.random() * free.length)];
-      a.until = 0;
+    if (!a.moving) a.rest = Math.max(0, a.rest - dt);
+    if (a.spot < 0 || (!a.moving && !a.rest)) {
+      const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
+      const free = layout.spots.map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot);
+      if (night() && kind === 2 && !taken.has(1)) a.spot = 1;
+      else if (free.length) a.spot = free[Math.floor(Math.random() * free.length)];
+      a.rest = 2.5 + Math.random() * 4;
     }
-    const [tx, ty] = SPOTS[kind][a.spot], far = Math.hypot(tx - a.x, ty - a.y);
-    a.moving = far > 1;
-    if (a.moving) {
-      const step = Math.min(far, 70 * dt), dx = tx - a.x, dy = ty - a.y;
-      a.x += dx / far * step; a.y += dy / far * step;
-      a.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-    } else if (!a.until) {
-      a.until = now + 2500 + Math.random() * 4000;
-      a.facing = 'down';
-    }
+    a.moving = walkIndoor(a, layout.routes[a.spot], 70 * dt);
+    if (!a.moving) a.facing = 'down';
   }
 }
 // Two people standing close talk, argue or flirt, depending on their bond.
@@ -478,7 +553,7 @@ function roomSurface(kind) {
     rect(x,14,48,44,'#744e43');rect(x+4,18,40,36,night()?'#35556a':'#93dce7');
     rect(x+22,18,4,36,'#ffefc7');rect(x,32,48,4,'#ffefc7');rect(x-4,54,56,6,'#ffefc7');
   }
-  for (const x of [126,298]) {
+  for (const x of shelves) {
     rect(x,38,52,42,'#795039');rect(x+3,48,46,21,'#493d39');
     for(let i=0;i<5;i++) rect(x+6+i*8,52+(i%2)*5,6,17-(i%2)*5,['#ef946b','#b4d9ad','#ffdd85'][i%3]);
     rect(x-2,36,56,8,'#f6ddaa');
@@ -494,9 +569,9 @@ function drawRoom(house) {
   roomSurface(kind);
   drawMat();
   const people = state.people.map((p, i) => ({ p, i }))
-    .filter(e => e.p.inside === inside || indoor.get(e.i)?.room === inside);
+    .filter(e => !e.p.away && (e.p.inside === inside || indoor.get(e.i)?.room === inside));
   liveIndoors(kind, people);
-  const visible = people.filter(({i}) => indoor.has(i));
+  const visible = people.filter(({ i }) => indoor.get(i)?.room === inside);
   visible.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
     const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
     if (a.leaving) {
@@ -535,7 +610,7 @@ function draw() {
   if (!house && inside >= 0) leaveRoom();
   $('exitRoom').hidden = !house;
   if (house) return drawRoom(house);
-  if (indoor.size) indoor.clear();
+  drawnRoom = -1;
   clampCam();
   ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
   for (let ty = Math.floor(cam.y); ty < cam.y + viewH(); ty++)
@@ -568,7 +643,8 @@ function button(parent, text, action, on, off, viewOnly = false) {
   parent.append(b);
 }
 function leaveRoom() {
-  indoor.clear();
+  for (const [i, a] of indoor) if (a.leaving) indoor.delete(i);
+  drawnRoom = -1;
   inside = selected = -1;
   page = '';
 }
@@ -1834,6 +1910,7 @@ function creator() {
   };
 }
 function play(stored = null) {
+  indoor.clear(); drawnRoom = -1;
   $('create').hidden = true; $('game').hidden = false;
   refresh(false, stored);
   playing = true;
