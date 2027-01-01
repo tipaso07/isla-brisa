@@ -690,23 +690,102 @@ function indoorThought(p, i, kind) {
   if (p.hunger >= 60) return 'Tengo hambre';
   return SPOTS[kind][a.spot]?.[2] ?? '';
 }
-// Text over a head, outlined and with no box behind it; long lines wrap.
-function speech(text, x, y) {
+// Words over heads. They are collected while painting and drawn last, on the
+// 480 x 320 screen, so camera and zoom are applied to the anchor exactly once.
+const SPEECH_WIDTH = 150, LINE_HEIGHT = 12;
+const speeches = [], placedSpeech = [];
+// scale: from the coordinates the sprite was painted in to screen coordinates.
+function speakAt(text, p, left, top, scale) {
+  speeches.push({ text, x: (left + T / 2) * scale,
+    top: (top - (sheetOf(p) ? 22 : -3)) * scale, bottom: (top + T) * scale });
+}
+const textWidth = line => ctx.measureText(line)?.width || line.length * 6.6;
+function wrapSpeech(text) {
   const lines = [''];
   for (const word of text.split(' ')) {
     const last = lines[lines.length - 1];
-    if (last && (last + ' ' + word).length > 23) lines.push(word);
+    if (last && textWidth(last + ' ' + word) > SPEECH_WIDTH) lines.push(word);
     else lines[lines.length - 1] = last ? last + ' ' + word : word;
   }
-  ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
-  const width = Math.max(...lines.map(line => ctx.measureText(line)?.width || line.length * 6)) / 2 + 4;
-  x = Math.max(width, Math.min(480 - width, x));
-  y = Math.max(14 + (lines.length - 1) * 12, y);
-  lines.forEach((line, n) => {
-    const ly = y - (lines.length - 1 - n) * 12;
-    ctx.strokeStyle = '#17323f'; ctx.strokeText(line, x, ly);
-    ctx.fillStyle = '#ffe9a8'; ctx.fillText(line, x, ly);
+  return lines;
+}
+const overlaps = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+// Above the head if it fits; otherwise higher, below or beside the speaker.
+function placeSpeech(who, w, h, avoid) {
+  const clampX = x => Math.max(2, Math.min(478 - w, x));
+  const centred = clampX(who.x - w / 2);
+  const tries = [
+    ['above', centred, who.top - h - 2], ['above', centred, who.top - h - 22],
+    ['left', who.x - 20 - w, who.top], ['right', who.x + 20, who.top],
+    ['below', centred, who.bottom + 6]
+  ];
+  for (const [side, l, t] of tries) {
+    const box = { side, l, t, r: l + w, b: t + h };
+    if (l >= 2 && box.r <= 478 && t >= 2 && box.b <= 318 && !avoid.some(o => overlaps(box, o)))
+      return box;
+  }
+  const t = Math.max(2, Math.min(318 - h, who.top - h - 2 >= 2 ? who.top - h - 2 : who.bottom + 6));
+  return { side: t < who.top ? 'above' : 'below', l: centred, t, r: centred + w, b: t + h };
+}
+// HTML buttons that sit on top of the canvas, in screen coordinates.
+function controlRects() {
+  const c = $('c').getBoundingClientRect?.();
+  if (!c?.width) return [];
+  return ['hud', 'menu', 'tools', 'list', 'plan', 'alert', 'exitRoom'].flatMap(id => {
+    const el = $(id), r = !el.hidden && el.getBoundingClientRect?.();
+    if (!r?.width || r.width > c.width / 2) return [];
+    const k = 480 / c.width, j = 320 / c.height;
+    return [{ l: (r.left - c.left) * k, t: (r.top - c.top) * j,
+      r: (r.left - c.left + r.width) * k, b: (r.top - c.top + r.height) * j }];
   });
+}
+// A stepped pixel pointer from the words back to whoever is speaking.
+function speechTail(box, who) {
+  const dot = (x, y, w, h) => {
+    rect(Math.round(x) - 1, Math.round(y) - 1, w + 2, h + 2, '#17323f');
+  };
+  const parts = [];
+  if (box.side === 'left' || box.side === 'right') {
+    const edge = box.side === 'left' ? box.r : box.l - 6, y = who.top + 7;
+    for (let k = 0; k < 3; k++)
+      parts.push([box.side === 'left' ? edge + k * 2 : edge + 4 - k * 2, y + k, 2, 6 - k * 2]);
+  } else {
+    const x = Math.max(box.l + 4, Math.min(box.r - 4, who.x));
+    const down = box.side === 'above';
+    for (let k = 0; k < 3; k++)
+      parts.push([x - 3 + k, down ? box.b + k * 2 : box.t - 2 - k * 2, 6 - k * 2, 2]);
+  }
+  for (const [x, y, w, h] of parts) dot(x, y, w, h);
+  for (const [x, y, w, h] of parts) rect(Math.round(x), Math.round(y), w, h, '#ffe9a8');
+}
+function drawSpeech(scale) {
+  placedSpeech.length = 0;
+  if (!speeches.length) return;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
+  const avoid = controlRects();
+  // Never over anybody's face.
+  for (const v of visiblePeople)
+    avoid.push({ l: (v.x + 7) * scale, r: (v.x + 25) * scale,
+      t: (v.top + (v.top < v.bottom - T ? 10 : 3)) * scale,
+      b: (v.top + (v.top < v.bottom - T ? 30 : 16)) * scale });
+  for (const who of speeches) {
+    // Their speaker left the camera: say nothing rather than stick to an edge.
+    if (who.x < 0 || who.x > 480 || who.bottom < 0 || who.top > 320) continue;
+    const lines = wrapSpeech(who.text);
+    const w = Math.max(...lines.map(textWidth)) + 6, h = lines.length * LINE_HEIGHT + 2;
+    const box = placeSpeech(who, w, h, avoid);
+    const centre = box.l + w / 2;
+    if (box.side !== 'above' || Math.abs(centre - who.x) > 12 || who.top - box.b > 10) speechTail(box, who);
+    lines.forEach((line, n) => {
+      const y = box.t + 10 + n * LINE_HEIGHT;
+      ctx.strokeStyle = '#17323f'; ctx.strokeText(line, centre, y);
+      ctx.fillStyle = '#ffe9a8'; ctx.fillText(line, centre, y);
+    });
+    avoid.push(box);
+    placedSpeech.push({ ...box, x: who.x, head: who.top, text: who.text });
+  }
+  speeches.length = 0;
 }
 const night = () => state.hour % 24 >= 22 || state.hour % 24 < 7;
 // Share the same room between the normal view and the visitor camera.
@@ -759,7 +838,8 @@ function drawRoom(house) {
     paintPerson(i, x, y + (nod ? 2 : 0), a.facing, a.moving);
   });
   // Drawn after everyone, so nobody stands on top of the words.
-  visible.forEach(({ i }) => { const a = indoor.get(i); if (a.line) speech(a.line, Math.round(a.x) + 16, Math.round(a.y) - 28); });
+  visible.forEach(({ p, i }) => { const a = indoor.get(i); if (a.line) speakAt(a.line, p, Math.round(a.x), Math.round(a.y), 1); });
+  drawSpeech(1);
 }
 // Use the frame that was actually painted, including z-order. Coordinates are
 // already in camera space; point() and the room/map scale are applied once.
@@ -785,6 +865,7 @@ function draw() {
 }
 function drawScene() {
   visiblePeople.length = 0;
+  speeches.length = placedSpeech.length = 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   rect(0, 0, WIDTH, HEIGHT, '#17323f');
@@ -814,12 +895,13 @@ function drawScene() {
       return { y: y + 1.01, paint: () => {
         const left=(x-cam.x)*T, top=(y-cam.y)*T+nod;
         paintPerson(i,left,top,facing,t < 1 && (m.fromX !== p.x || m.fromY !== p.y));
-        if (line) speech(line,left+16,top-34);
+        if (line) speakAt(line,p,left,top,zoom/2);
       }};
     }))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
   if (mode === 'mirar') balloons().forEach(b => bubble(b.x, b.y, b.p));
   if (origin || plan) drawPlan();
+  drawSpeech(zoom / 2);
 }
 
 function button(parent, text, action, on, off, viewOnly = false) {

@@ -1084,3 +1084,44 @@ test('el sabor neutral se recuerda y no revela platos sin probar de otro vecino'
   el.actionsBtn.onclick();el.choices.children[1].onclick();
   assert.equal(el.choices.children[1].children.some(c=>c.children.some(tag=>tag.text==='Neutral')),false);
 });
+
+// Two neighbours talking outdoors at columns `at`, seen with the given camera.
+function talking(z, cam, at, rows = [6, 6]) {
+  const g = game();
+  g.run(`zoom=${z};cam={x:${cam[0]},y:${cam[1]}}`);
+  g.people.forEach((p, i) => Object.assign(p, { x: at[i], y: rows[i], encounter: { peer: 1 - i, side: i, phase: 2 } }));
+  g.run('refresh()'); g.frame(800);
+  return g;
+}
+const spoken = g => JSON.parse(g.run('JSON.stringify(placedSpeech)'));
+
+test('la frase queda sobre la cabeza del que habla en todos los zooms y posiciones', () => {
+  for (const z of [1, 1.5, 2, 3]) {
+    const w = 960 / z / 32, h = 640 / z / 32;
+    // left, centre and right of the view
+    for (const col of [1, Math.floor(w / 2), Math.floor(w) - 2]) {
+      const g = talking(z, [4, 2], [4 + col, 4 + col - 1], [2 + Math.floor(h / 2), 2 + Math.floor(h / 2)]);
+      const [s] = spoken(g);
+      assert.equal(s.text, '¡Qué gusto!');
+      const head = (col - 1) * 32 * z / 2 + 8 * z; // speaker 1 is one column to the left
+      assert.ok(Math.abs(s.x - head) < 0.01, 'anchor');
+      assert.ok(s.l >= 2 && s.r <= 478 && s.t >= 2 && s.b <= 318, 'on screen');
+      assert.ok(s.l < s.x + 60 && s.r > s.x - 60 && Math.abs(s.b - s.head) < 60, `near z=${z} col=${col}`);
+    }
+  }
+});
+
+test('junto al borde superior no tapa la cara y fuera de cámara no habla', () => {
+  const g = talking(2, [0, 0], [5, 6], [0, 0]);
+  const [s] = spoken(g);
+  assert.ok(s.side !== 'above' && s.t >= 2);
+  assert.ok(s.b <= s.head || s.t >= s.head + 10 || s.r <= s.x - 8 || s.l >= s.x + 8);
+  g.run('cam={x:20,y:15}'); g.frame(850);
+  assert.equal(spoken(g).length, 0);
+});
+
+test('una frase larga ocupa dos líneas dentro del ancho visible', () => {
+  const g = game();
+  const lines = g.run("wrapSpeech('Me alegra muchísimo que hayas venido a verme')");
+  assert.ok(lines.length >= 2 && lines.every(l => l.length * 6.6 <= 150));
+});
