@@ -129,3 +129,14 @@ test('la bandeja sustituye a los botones, retrocede paso a paso y dibuja la plaz
   g.elements.pencil.onclick();g.tapAt(100,110);
   assert.equal(g.run('toolsOpen'),false);assert.deepEqual(g.counts(),[0,2]);
 });
+
+test('la ficha junta pensamiento y acciones, y la comida se abre dentro',()=>{
+  const g=game();g.frame(350);
+  g.tapAt(g.positions()[0]+16,6*32+14);
+  assert.equal(g.elements.card.hidden,false);
+  const names=()=>g.elements.choices.children.map(b=>b.text);
+  assert.deepEqual(names(),['Comer','Viajar']);
+  g.elements.choices.children[0].onclick();
+  assert.equal(names()[1],'Arroz');assert.deepEqual(g.counts(),[0,2]);
+  g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,true);
+});

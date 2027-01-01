@@ -43,14 +43,22 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #list.edit button.on{background:#ffc94d}
 #list i{font:normal 18px/20px system-ui}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
-#thought{position:absolute;inset:8px auto auto 50%;transform:translateX(-50%);width:max-content;max-width:86%;background:#fff9e2;color:#17323f;box-shadow:0 2px #343a435c;border:2px solid #333f48;border-radius:10px;pointer-events:none;padding:6px 10px;font:bold clamp(11px,2.7vw,14px) system-ui;text-align:center}
+#card{position:absolute;top:6px;left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(380px,calc(100% - 12px));display:flex;flex-direction:column;gap:3px;background:#fff9e2;color:#17323f;border:2px solid #333f48;border-radius:10px;box-shadow:0 2px #343a435c;padding:5px 7px;font-size:11px;line-height:14px}
+#card.low{top:auto;bottom:calc(var(--btn) + 14px)}
+.cardHead{display:flex;align-items:center;gap:6px;font-size:13px}
+.cardHead b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cardFace canvas.portrait{width:24px;height:24px}
+#thought{font-weight:700;font-size:12px}
+#choices{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+#card button{flex-shrink:0;padding:3px 8px;font-size:12px;border:2px solid #353d3b;border-radius:7px;background:#fff3c6}
+#alert{position:absolute;top:6px;left:6px;padding:5px 9px;background:#ffc94d;border:2px solid #353d3b}
 #editor{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#17323fe6;z-index:2}
 #editor .row{align-items:center}#editor button{padding:5px 10px}#editor input{width:140px;border-radius:8px;border:0;padding:5px 8px;text-align:center}
 #chips{display:flex;gap:6px;max-width:100%;overflow-x:auto}#chips button{padding:3px}#chips canvas{display:block}
 #preview{width:40px;height:80px}
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
 canvas.face{width:48px;height:96px;border-radius:0}
-#msg{color:#ffe9a8;text-align:center}#news,#info{font-size:12px;text-align:center}
+#msg{color:#ffe9a8;text-align:center}#news{font-size:12px;text-align:center}
 </style>
 </head>
 <body>
@@ -61,7 +69,13 @@ canvas.face{width:48px;height:96px;border-radius:0}
 <div id="game" hidden>
 <div id="hud"></div>
 <div id="screen"><canvas id="c" width="960" height="640" tabindex="0" aria-label="Isla. Arrastra para recorrerla. Usa la rueda o dos dedos para el zoom."></canvas>
-<div id="thought" hidden aria-live="polite"></div>
+<div id="card" hidden>
+  <div class="cardHead"><span id="cardFace"></span><b id="cardName"></b><button id="cardClose" aria-label="Cerrar ficha">✕</button></div>
+  <div id="thought" aria-live="polite"></div>
+  <div id="info"></div>
+  <div id="choices"></div>
+</div>
+<button id="alert" hidden></button>
 <div id="list" role="group" aria-label="Vecinos o materiales" hidden></div>
 <div id="tools" hidden>
   <button id="store" title="Guardar" aria-label="Guardar"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36485b" d="M1 1H12L15 4V15H1Z"/><path fill="#4f97bd" d="M2 2H12L14 4V14H2Z"/><path fill="#f8e3b4" d="M4 2H11V6H4ZM4 8H12V14H4Z"/><path fill="#36485b" d="M8 2H10V5H8ZM5 10H11V11H5ZM5 12H10V13H5Z"/></svg></button>
@@ -71,8 +85,6 @@ canvas.face{width:48px;height:96px;border-radius:0}
 <div id="editor" role="dialog" aria-label="Editar vecinos" hidden><div id="chips"></div><div class="row"><button id="lookPrev" aria-label="Apariencia anterior">‹</button><canvas id="preview" width="16" height="32"></canvas><button id="lookNext" aria-label="Apariencia siguiente">›</button></div><input id="newName" maxlength="12" aria-label="Nombre" placeholder="Nombre"><div class="row"><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></div></div>
 <button id="menu" aria-label="Menú de la isla" aria-controls="tools" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#253c42" d="M8 3H11V5H9V7H7V9H9V11H11V13H8V11H6V9H4V7H6V5H8Z"/></svg></button></div>
 <div id="news"></div>
-<div id="info"></div>
-<div class="row" id="choices"></div>
 <details><summary>🍳 Crear un plato</summary><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div></details>
 <small>Gráficos: LimeZu (limezu.itch.io)</small>
 <button id="reset">Reiniciar isla</button>

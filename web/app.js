@@ -246,11 +246,11 @@ function setZoom(step, focus = {x: WIDTH / 2, y: HEIGHT / 2}) {
 }
 
 // What people do indoors is only for show; friendships change in the core.
-const SPOTS = {
-  2: [[196, 150, '💬'], [396, 134, '🛌'], [112, 102, '✨'], [344, 100, '📖'], [44, 214, '🧺'], [410, 222, '🧸']],
-  3: [[50, 108, '🛒'], [160, 100, '🥫'], [224, 100, '🍞'], [324, 100, '🧀'], [60, 228, '🧾'], [396, 230, '🍎']],
-  5: [[50, 214, '☕'], [380, 214, '🍰'], [128, 92, '🫖'], [350, 118, '☕'], [220, 190, '💬']],
-  6: [[50, 126, '🔨'], [132, 100, '📐'], [320, 100, '🌍'], [392, 220, '🔧'], [230, 180, '💡']],
+const SPOTS = { // [x, y, what someone doing that is thinking]
+  2: [[196, 150, 'Qué cómodo…'], [396, 134, 'Una siestita'], [112, 102, '¿Me veo bien?'], [344, 100, 'Qué buen libro'], [44, 214, 'Toca ordenar'], [410, 222, '¡A jugar!']],
+  3: [[50, 108, 'Haré las compras'], [160, 100, '¿Qué llevo hoy?'], [224, 100, 'Huele a pan'], [324, 100, 'Quiero queso'], [60, 228, '¿Cuánto será?'], [396, 230, 'Fruta fresca']],
+  5: [[50, 214, 'Un cafecito'], [380, 214, 'Ese pastel…'], [128, 92, '¿O un té?'], [350, 118, 'Qué buen aroma'], [220, 190, 'Aquí se está bien']],
+  6: [[50, 126, 'Manos a la obra'], [132, 100, 'Mediré dos veces'], [320, 100, 'Quiero viajar'], [392, 220, '¿Y mi llave?'], [230, 180, '¡Tengo una idea!']],
 };
 const indoor = new Map();
 let drawnAt = 0;
@@ -283,20 +283,46 @@ function liveIndoors(kind, people) {
   }
 }
 // Two people standing close talk, argue or flirt, depending on their bond.
-function mood(i, people) {
+// Returns null when nobody is near, and '' while it is the other one's turn.
+function talk(i, people) {
   const a = indoor.get(i);
   for (const other of people) {
     const b = indoor.get(other.i);
     if (other.i === i || a.moving || b.moving || Math.hypot(a.x - b.x, a.y - b.y) > 100) continue;
     const pair = state.pairs.find(x => (x.a === i && x.b === other.i) || (x.b === i && x.a === other.i));
     a.facing = Math.abs(b.x - a.x) > 30 ? (b.x > a.x ? 'right' : 'left') : 'down';
-    return pair.fight ? '💢' : pair.bond === 5 ? '💕' : (Math.floor(performance.now() / 900) + i) % 2 ? '💬' : '😄';
+    if (pair?.fight) return 'Hmph…';
+    if (pair?.bond === 5) return 'Me alegra verte';
+    return (Math.floor(performance.now() / 2500) + (i > other.i)) % 2 ? `Oye, ${state.people[other.i].name}…` : '';
   }
   return null;
 }
+function indoorThought(p, i, kind, people) {
+  const a = indoor.get(i);
+  if (a.moving) return '';
+  if (night() && kind === 2) return 'Zzz…';
+  if (p.worried) return 'Algo me preocupa…';
+  if (p.hunger >= 60) return 'Tengo hambre';
+  return talk(i, people) ?? SPOTS[kind][a.spot][2];
+}
+// Text over a head, outlined and with no box behind it; long lines wrap.
+function speech(text, x, y) {
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const last = lines[lines.length - 1];
+    if (last && (last + ' ' + word).length > 15) lines.push(word);
+    else lines[lines.length - 1] = last ? last + ' ' + word : word;
+  }
+  ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center'; ctx.lineWidth = 4;
+  lines.forEach((line, n) => {
+    const ly = y - (lines.length - 1 - n) * 14;
+    ctx.strokeStyle = '#17323f'; ctx.strokeText(line, x, ly);
+    ctx.fillStyle = '#ffe9a8'; ctx.fillText(line, x, ly);
+  });
+}
+const night = () => state.hour % 24 >= 22 || state.hour % 24 < 7;
 function drawRoom(house) {
   const kind = house[1], it = ITEMS.find(i => i[3] === kind), room = art['room' + kind];
-  const night = state.hour % 24 >= 22 || state.hour % 24 < 7;
   ctx.setTransform(2, 0, 0, 2, 0, 0);
   if (room) ctx.drawImage(room, 0, 0, 480, 320);
   else {
@@ -307,10 +333,11 @@ function drawRoom(house) {
   liveIndoors(kind, people);
   people.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
     const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
-    const icon = a.moving ? null : night && kind === 2 ? '💤' : mood(i, people) || SPOTS[kind][a.spot][2];
+    a.line = indoorThought(p, i, kind, people);
     paintPerson(i, x, y, a.facing, a.moving);
-    if (icon) { rect(x + 4, y - 50, 24, 22, '#fff'); ctx.font = '15px system-ui'; ctx.fillStyle = '#000'; ctx.fillText(icon, x + 16, y - 34); }
   });
+  // Drawn after everyone, so nobody stands on top of the words.
+  people.forEach(({ i }) => { const a = indoor.get(i); if (a.line) speech(a.line, Math.round(a.x) + 16, Math.round(a.y) - 28); });
 }
 // Use the frame that was actually painted, including z-order. Coordinates are
 // already in camera space; point() and the room/map scale are applied once.
@@ -501,6 +528,7 @@ function openEditor(id) {
     $('chips').append(b);
   });
   preview();
+  renderView();
 }
 function preview() {
   const c = $('preview').getContext('2d'), image = art['person' + editing.look];
@@ -508,7 +536,7 @@ function preview() {
   if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
   else portrait(c, { ...state.people[editing.id], look: editing.look }, 0, 12, 16);
 }
-function closeEditor() { editing = null; $('editor').hidden = true; }
+function closeEditor() { editing = null; $('editor').hidden = true; renderView(); }
 for (const [id, step] of [['lookPrev', 19], ['lookNext', 1]])
   $(id).onclick = () => { editing.look = (editing.look + step) % 20; preview(); };
 $('cancelEdit').onclick = closeEditor;
@@ -526,6 +554,9 @@ $('store').onclick = () => {
 };
 $('pencil').onclick = () => { inside = -1; show(true, 'edit'); renderView(); };
 function thought(p) {
+  // In the room on screen, the card says what is written over their head.
+  const here = p.inside >= 0 && p.inside === inside && indoor.get(state.people.indexOf(p));
+  if (here && here.room === inside && here.line) return here.line;
   if (p.away) return '¡Cuánto tendré que contar cuando vuelva!';
   if (p.worried) return 'Hay algo que me preocupa. ¿Me escuchas?';
   if (p.hunger >= 60) return 'Me está sonando la barriga…';
@@ -541,39 +572,65 @@ function thought(p) {
   }
   return 'Me apetece dar una vuelta por la isla.';
 }
-let shown = '';
+let shown = '', cardFor = -1, foodOpen = false;
+const level = (value, words) => words[value < 35 ? 0 : value < 65 ? 1 : 2];
+const needsYou = () => {
+  const pair = state.pairs.find(x => x.fight || x.confess >= 0 || x.breakup);
+  if (pair) return pair.confess >= 0 ? pair.confess : pair.a;
+  return state.people.findIndex(p => p.worried && !p.away);
+};
 // Rebuilt only when what it shows changes, so taps are not lost.
 function panel() {
   const p = state.people[selected];
-  const key = JSON.stringify([selected, p && thought(p), state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
+  const open = !!p && mode === 'mirar' && tray !== 'edit' && !editing;
+  if (cardFor !== selected) {
+    cardFor = selected; foodOpen = false;
+    // Keep the card away from its owner: below when they stand in the upper half.
+    const body = visiblePeople.find(b => b.i === selected);
+    $('card').className = body && body.top * (inside >= 0 ? 2 : zoom) < HEIGHT * 0.42 ? 'low' : '';
+  }
+  const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
+  const key = JSON.stringify([open, selected, urgent, foodOpen, p && thought(p), p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.away > 0])]);
   if (key === shown) return;
   shown = key;
-  for (const id of ['info', 'choices']) $(id).textContent = '';
-  if (p) {
-    const bonds = state.pairs.filter(x => x.a === selected || x.b === selected)
-      .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
-    $('info').textContent = `${p.name} · ${GROUPS[p.group][0]} · hambre ${p.hunger} · ánimo ${p.happiness}. ${bonds.join(' · ')}`;
-    if (p.away) $('info').textContent = `${p.name} está de viaje y volverá en unas horas.`;
-    if (!p.away) button($('choices'), '✈️ Enviar de viaje', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
-    if (p.worried && !p.away) button($('choices'), 'Escuchar su preocupación', () => api.isla_worry(selected));
-    if (!p.away) FOODS.concat(state.recipes).forEach((food, i) => button($('choices'), food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
+  $('card').hidden = !open;
+  $('alert').hidden = urgent < 0;
+  if (urgent >= 0) $('alert').textContent = `! ${state.people[urgent].name} te necesita`;
+  $('choices').textContent = '';
+  if (!open) return;
+  drawFace($('cardFace'), p);
+  $('cardName').textContent = `${p.name} · ${GROUPS[p.group][0]}`;
+  $('thought').textContent = p.away ? 'Está de viaje. Volverá en unas horas.' : '«' + thought(p) + '»';
+  const bonds = state.pairs.filter(x => (x.a === selected || x.b === selected) && x.bond !== 0 && x.bond !== 2)
+    .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
+  $('info').textContent = [`Hambre: ${level(p.hunger, ['poca', 'algo', 'mucha'])}`,
+    `Ánimo: ${level(p.happiness, ['bajo', 'bien', 'alegre'])}`, ...bonds].join(' · ');
+  const act = (text, action, viewOnly) => button($('choices'), text, action, false, false, viewOnly);
+  if (p.away) return;
+  if (foodOpen) {
+    act('‹', () => { foodOpen = false; }, true);
+    FOODS.concat(state.recipes).forEach((food, i) => act(food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
+    return;
   }
-  $('thought').hidden = !p;
-  if (p) $('thought').textContent = p.name + ': «' + thought(p) + '»';
-  state.pairs.forEach(x => {
-    const a = state.people[x.a].name, b = state.people[x.b].name;
-    if (x.fight) button($('choices'), `🤝 Amistar a ${a} y ${b}`, () => api.isla_reconcile(x.a, x.b));
+  if (p.worried) act('Escuchar', () => api.isla_worry(selected));
+  state.pairs.filter(x => x.a === selected || x.b === selected).forEach(x => {
+    const other = state.people[x.a === selected ? x.b : x.a].name;
+    if (x.fight) act(`Amistar con ${other}`, () => api.isla_reconcile(x.a, x.b));
     if (x.confess >= 0) {
-      const from = x.confess, to = from === x.a ? x.b : x.a;
-      button($('choices'), `💌 Animar a ${state.people[from].name}`, () => api.isla_confession(from, to, 1));
-      button($('choices'), `Que ${state.people[from].name} espere`, () => api.isla_confession(from, to, 0));
+      const from = x.confess, to = from === x.a ? x.b : x.a, who = state.people[from].name;
+      act(`Animar a ${who}`, () => api.isla_confession(from, to, 1));
+      act(`Que ${who} espere`, () => api.isla_confession(from, to, 0));
     }
     if (x.breakup) {
-      button($('choices'), `Ayudar a ${a} y ${b}`, () => api.isla_breakup(x.a, x.b, 1));
-      button($('choices'), `Dejar que terminen`, () => api.isla_breakup(x.a, x.b, 0));
+      act(`Ayudar con ${other}`, () => api.isla_breakup(x.a, x.b, 1));
+      act('Dejar que terminen', () => api.isla_breakup(x.a, x.b, 0));
     }
   });
+  act('Comer', () => { foodOpen = true; }, true);
+  act('Viajar', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
 }
+$('cardClose').onclick = () => { selected = -1; renderView(); };
+$('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); } };
 
 function tap(tx, ty, px, py) {
   if (inside >= 0) {
