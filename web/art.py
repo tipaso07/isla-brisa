@@ -51,6 +51,9 @@ ROOMS = {
 }
 
 
+SHADOW, SHADE = (167, 151, 150, 255), (35, 25, 40, 75)
+
+
 def room(wall, floor, furniture):
     tiles = load('Room_Builder_16x16.png')
     sheets = {name: load(f'{name}_16x16.png') for name, *_ in furniture}
@@ -69,6 +72,8 @@ def room(wall, floor, furniture):
     for name, box, centre, bottom in sorted(furniture, key=lambda f: f[3]):
         piece = sheets[name].crop(box)
         piece = piece.crop(piece.getbbox())
+        # The furniture's shadow is painted solid; let the room's own floor show through it.
+        piece.putdata([SHADE if px == SHADOW else px for px in piece.getdata()])
         picture.alpha_composite(piece, (centre - piece.width // 2, bottom - piece.height))
     picture.paste((107, 65, 40, 255), (104, 146, 136, 160))  # door
     picture.paste((214, 176, 110, 255), (108, 150, 132, 156))
