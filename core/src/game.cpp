@@ -16,10 +16,6 @@ Game::Game(std::uint32_t seed) : town_(seed), rng_(seed * 2654435761u | 1u) {
     map_.place({13, 9}, Kind::Plaza);
     for (const int x : {9, 17}) map_.place({x, 10}, Kind::Bench);
     for (const Point p : {Point{1, 8}, Point{21, 2}, Point{20, 8}, Point{20, 11}}) map_.place(p, Kind::Tree);
-    for (const int y : {0, 15})
-        for (const int x : {0, 1, 22, 23}) map_.paint({x, y}, Tile::Water);
-    for (const int y : {1, 14})
-        for (const int x : {0, 23}) map_.paint({x, y}, Tile::Water);
     map_.resetProgress();
 }
 

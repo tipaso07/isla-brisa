@@ -171,47 +171,32 @@ function ripple(tx, ty, x, y) {
   const wave = Math.min(phase, 8 - phase) * 2;
   rect(x + 4 + wave, y + 8 + seed % 14, 8, 2, '#b5ecea');
 }
-// Water next to a path or sand gets its own bank, cut from the grass edge pieces:
-// [offset x, offset y, piece, source x, source y, width, height]
-const BANKS = [
-  [0, -1, 'water6', 0, 6, 16, 10, 0, 0], [0, 1, 'water2', 0, 0, 16, 7, 0, 18],
-  [-1, 0, 'water4', 9, 0, 7, 16, 0, 0], [1, 0, 'water8', 0, 0, 7, 16, 18, 0]];
-const islandTile = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 2 : +state.tiles[y * state.w + x];
+// Outside the map counts as sand: the beach.
+const islandTile = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 3 : +state.tiles[y * state.w + x];
+// Which edge pieces a cell draws against each neighbour: grass against sand, path and water;
+// path and sand only against water. Water itself is always a plain square.
+const EDGES = [[[3, 'sand'], [1, 'dirt'], [2, 'water']], [[2, 'pathwater']], [], [[2, 'sandwater']]];
 function ground(tx, ty, px, py, at = islandTile) {
+  if (at === islandTile && (tx < 0 || ty < 0 || tx >= state.w || ty >= state.h)) return ocean(tx, ty, px, py);
   const tile = at(tx, ty);
-  if (at === islandTile && tile === 2 && (tx < 0 || ty < 0 || tx >= state.w || ty >= state.h))
-    return ocean(tx, ty, px, py);
   if (!art.dirt22) {
     rect(px, py, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
     if (tile === 0) rect(px + 7, py + 10, 3, 5, '#5fa847');
     if (tile === 2) ripple(tx, ty, px, py);
     return;
   }
-  const full = { 1: 'dirt21', 2: 'water22' }[tile];
-  if (full) {
-    ctx.drawImage(art[full], px, py, T, T);
-    if (tile !== 2) return;
-    ripple(tx, ty, px, py);
-    for (const [dx, dy, name, sx, sy, w, h, x, y] of BANKS)
-      if ([1, 3].includes(at(tx + dx, ty + dy))) ctx.drawImage(art[name], sx, sy, w, h, px + x, py + y, w * 2, h * 2);
-    return;
-  }
-  if (tile === 3) {
-    rect(px, py, T, T, '#e8c878');
-    for (const [x, y] of [[6, 8], [22, 4], [14, 20], [26, 24], [4, 26]]) rect(px + x, py + y, 2, 2, '#cfa95c');
-    return;
-  }
-  ctx.drawImage(art.dirt22, px, py, T, T);
+  ctx.drawImage(art[['dirt22', 'dirt21', 'water22', 'sand21'][tile]], px, py, T, T);
+  if (tile === 2) ripple(tx, ty, px, py);
   for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     const v = at(tx, ty + sy), h = at(tx + sx, ty), d = at(tx + sx, ty + sy);
-    for (const [other, name] of [[1, 'dirt'], [2, 'water']]) {
+    for (const [other, name] of EDGES[tile]) {
       const col = sx < 0 ? 0 : 1, row = sy < 0 ? 0 : 1;
       let piece = 0;
       if (v === other && h === other) piece = [[1, 3], [7, 5]][row][col];
       else if (v === other) piece = sy < 0 ? 2 : 6;
       else if (h === other) piece = sx < 0 ? 8 : 4;
-      else if (d === other && v === 0 && h === 0)
-        piece = (other === 1 ? [[11, 12], [10, 9]] : [[12, 13], [11, 10]])[row][col];
+      else if (d === other && (tile !== 0 || (v === 0 && h === 0)))
+        piece = (other === 2 ? [[12, 13], [11, 10]] : [[11, 12], [10, 9]])[row][col];
       if (piece) ctx.drawImage(art[name + piece], col * 8, row * 8, 8, 8, px + col * 16, py + row * 16, 16, 16);
     }
   }

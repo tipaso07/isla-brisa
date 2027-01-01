@@ -29,7 +29,6 @@ int main() {
         std::vector<Point> route;
         CHECK(g.map().findPath({5,6},door,route));
     }
-    CHECK(g.map().tile({0,0}) == Tile::Water);
     CHECK(g.erase({13,9}) == Result::Locked);
     int visits = 0;
     for (int i = 0; i < 20000; ++i) {

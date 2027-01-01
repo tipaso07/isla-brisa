@@ -93,6 +93,32 @@ def house(floor, roof):
     return picture
 
 
+SAND = (232, 200, 120)
+
+
+def recolor(image, match, base, target):
+    """Repaints the pixels chosen by `match`, keeping how light or dark each one is."""
+    if image is None:
+        return None
+    out = image.copy()
+    px = out.load()
+    for x in range(out.width):
+        for y in range(out.height):
+            r, g, b, a = px[x, y]
+            if a and match(r, g, b):
+                light = (r + g + b) / sum(base)
+                px[x, y] = (*(min(255, round(c * light)) for c in target), a)
+    return out
+
+
+def grassy(r, g, b):
+    return g > r and g > b
+
+
+def earthy(r, g, b):
+    return r > g > b and r - b > 40
+
+
 def collect():
     art = {}
 
@@ -109,6 +135,16 @@ def collect():
     for key, group, count in (('dirt', 'Grass_1', 22), ('water', 'Grass_Water_1', 23)):
         for i in range(1, count + 1):
             add(f'{key}{i}', terrain(group, i), trim=False)
+    # The pack only draws grass against things: paths and sand reuse those edges, repainted.
+    dirt, grass = terrain('Grass_1', 21), terrain('Grass_1', 22)
+    if dirt is not None and grass is not None:
+        dirt, grass = dirt.getpixel((8, 8))[:3], grass.getpixel((8, 8))[:3]
+        for i in range(1, 23):
+            add(f'sand{i}', recolor(terrain('Grass_1', i), earthy, dirt, SAND), trim=False)
+        for i in range(1, 24):
+            bank = terrain('Grass_Water_1', i)
+            add(f'pathwater{i}', recolor(bank, grassy, grass, dirt), trim=False)
+            add(f'sandwater{i}', recolor(bank, grassy, grass, SAND), trim=False)
     add('tree', single('City_Props', 'Tree_1'))
     add('bench', single('City_Props', 'Bench_1'))
     add('fountain', single('City_Props', 'Fountain_1'))
