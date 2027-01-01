@@ -92,7 +92,7 @@ function refresh(advanced = false, stored = null) {
 
 // Opening a panel never starts a movement, consumes news or writes to storage.
 function renderView() {
-  if ((!visiting() && !(editing && selected === editing.id)) ||
+  if ((!visiting() && !editing) ||
       (inside >= 0 && !state.objects.some(o=>o[0]===inside))) draw();
   panel(); list(); planButtons();
 }
@@ -110,16 +110,22 @@ function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11
 const art = {};
 // Look and outfit are independent IDs. Reuse each assembled sheet in all views.
 const looks = new Map();
+function appearance(p) {
+  const n = p.look || 0;
+  return p.face || [n % 6, n % 4, Math.floor(n / 2), n % 2];
+}
 function sheetOf(p) {
-  const look = +p.look, clothes = p.outfit || 0;
-  const body = art['body' + look], hair = art['hair' + look], layer = art['outfit' + clothes];
-  if (!body || !hair || !layer) return art['person' + look] || null;
-  const key = look + ':' + clothes;
+  const [skin, eyes, cut, color] = appearance(p), clothes = p.outfit || 0;
+  const layers = [art['skin'+skin], art['eyes'+eyes], art['outfit'+clothes], art['hair'+(2*cut+color)]];
+  if (!layers.every(Boolean)) return null;
+  const key = [skin, eyes, cut, color, clothes].join(':');
   if (!looks.has(key)) {
     const sheet = document.createElement('canvas');
     sheet.width = 384; sheet.height = 96;
     const pen = sheet.getContext('2d');
-    for (const image of [body, layer, hair]) pen.drawImage(image, 0, 0);
+    for (const image of layers) pen.drawImage(image, 0, 0);
+    // Limit full-size sheets when trying many combinations or changing neighbours.
+    if (looks.size >= 24) looks.delete(looks.keys().next().value);
     looks.set(key, sheet);
   }
   return looks.get(key);
@@ -157,7 +163,13 @@ function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
     ctx.drawImage(image, (FACING[facing] * 6 + frame) * 16, walking ? 64 : 32, 16, 32, x, y - 32, 32, 64);
   } else {
     rect(x + 11, y + 17, 10, 11, shirt(p)); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
-    rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, ['#4a3027','#86502c','#d9a958','#453553','#272e36'][p.look % 5]); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
+    const [skin,eyes,hair,color] = appearance(p);
+    const ink = ['#553333','#295165','#3e6631','#261c1e'][eyes];
+    const tone = ['#4a3027','#be7845','#7b5030','#e6b765','#392e44','#953829','#443453','#c88686','#282d37','#8c7053'][color+2*(hair%5)];
+    rect(x+8,y+3,16,15,['#f9caa0','#eeb086','#d18b62','#af6f50','#85513b','#673c30'][skin]);
+    rect(x+8,y+1,16,5,tone); rect(x+7,y+4,3,3+(hair%5)*2,tone);
+    if (hair>=5) rect(x+22,y+3,4,9,tone);
+    rect(x+12,y+10,2,3,ink); rect(x+18,y+10,2,3,ink);
   }
 }
 function person(x, y, p, facing = 'down', walking = false) {
@@ -610,7 +622,7 @@ function toolIcon(name) {
   return c;
 }
 function list() {
-  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.group,p.outfit])]);
+  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.face,p.group,p.outfit])]);
   if (key === listShown) return;
   listShown = key;
   const who = $('who'), row = $('list');
@@ -622,7 +634,7 @@ function list() {
   who.setAttribute('aria-expanded',String(tray === 'people'));
   row.textContent = ''; row.hidden = !tray;
   row.className = tray || '';
-  if (tray === 'people') entry('Editar vecinos', editIcon(), () => { openEditor(selected >= 0 ? selected : 0); }, false, 'Editar');
+  if (tray === 'people') entry('Editar vecinos', editIcon(), () => { openEditor(); }, false, 'Editar');
   if (tray === 'people') state.people.forEach((p, i) => {
     const holder = document.createElement('b');
     drawFace(holder, p);
@@ -652,41 +664,171 @@ function editIcon() {
   fill('#ffe2a2', [21, 28, 3, 3]);
   return c;
 }
-// Name and appearance of a neighbour. Nothing changes until "Guardar".
-let editing = null; // { id, look }
-function openEditor(id) {
-  show(false);
-  editing = { id, look: state.people[id].look };
-  $('editor').hidden = false;
-  $('newName').value = state.people[id].name;
-  $('chips').textContent = '';
-  $('chips').hidden = selected >= 0;
-  if (selected < 0) state.people.forEach((p, i) => {
-    const b = document.createElement('button');
-    if (i === id) b.className = 'on';
-    b.setAttribute('aria-label', 'Editar a ' + p.name);
-    drawFace(b, p);
-    b.onclick = () => openEditor(i);
-    $('chips').append(b);
+// The resident gallery is separate from a visit. The simulation is paused
+// for the entire transaction. Nothing below mutates the live character.
+let editing = null;
+const PROFILE_TABS = ['Datos','Apariencia','Carácter','Gustos','Romance'];
+const TRAITS = ['Movimiento','Habla','Expresión','Decisión'];
+const TASTE_LABELS = ['Detesta','No le gusta','Neutral','Le gusta','Le encanta'];
+const GENDERS = ['Femenino','Masculino','No binario'];
+const MEMBERS_PER_PAGE = 3;
+function residentPortrait(canvas, p) {
+  const pen = canvas.getContext('2d'), image = sheetOf(p);
+  pen.imageSmoothingEnabled = false;
+  pen.clearRect(0,0,16,32);
+  if (image) pen.drawImage(image,18*16,32,16,32,0,0,16,32);
+  else tinyPreview(pen,p);
+}
+function galleryPage(step=0) {
+  const total = Math.ceil(state.people.length / MEMBERS_PER_PAGE) || 1;
+  const n = editing.index = (editing.index + step + total) % total;
+  const list = $('residents');
+  list.textContent = '';
+  $('galleryPage').textContent = (n+1)+' / '+total;
+  $('prevGallery').hidden = $('nextGallery').hidden = total===1;
+  const start = n*MEMBERS_PER_PAGE;
+  state.people.slice(start,start+MEMBERS_PER_PAGE).forEach((p,k)=>{
+    const b = node('button'), c = node('canvas');
+    c.width=16; c.height=32;
+    residentPortrait(c,p);
+    const sky=node('span'); sky.className='islandPortrait'; sky.append(c);
+    b.append(sky,node('b',p.name),node('small',(p.age ?? 20)+' años'));
+    b.onclick=()=>openEditor(start+k);
+    list.append(b);
   });
-  preview();
+  focusControl(list.children[0]);
+}
+function openEditor(id=-1) {
+  const index = id < 0 ? (editing?.index || 0) : Math.floor(id/MEMBERS_PER_PAGE);
+  if (!editing) { show(false); selected=-1; }
+  const p=state.people[id];
+  if (id>=0 && !p) return;
+  $('editor').hidden = false;
+  $('gallery').hidden = !!p;
+  $('profileForm').hidden = !p;
+  $('editMessage').textContent = '';
+  if (!p) {
+    editing = {id:-1,index};
+    galleryPage();
+  } else {
+    editing = { id, index, tab:0, foodPage:0, age:p.age ?? 20, gender:p.gender ?? 0,
+      openTo:p.openTo ?? 0, traits:[...(p.traits || [4,4,4,4])],
+      tastes:[...(p.tastes || FOODS.map(()=>0))], face:[...appearance(p)] };
+    $('newName').value = p.name;
+    $('profileTabs').textContent = '';
+    PROFILE_TABS.forEach((label,i)=>{
+      const b=node('button',label);
+      b.onclick=()=>profileTab(i);
+      $('profileTabs').append(b);
+    });
+    profileTab(0);
+    focusControl($('profileTabs').children[0]);
+  }
   renderView();
 }
-function preview() {
-  const c = $('preview').getContext('2d'), image = sheetOf({ ...state.people[editing.id], look: editing.look });
-  c.clearRect(0, 0, 16, 32);
-  if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
-  else tinyPreview(c, { ...state.people[editing.id], look: editing.look });
+function exitProfile() {
+  if (editing.id >= 0) {
+    const from = editing.id % MEMBERS_PER_PAGE;
+    openEditor();
+    focusControl($('residents').children[from]);
+  } else {
+    editing=null; $('editor').hidden=true;
+    show(true,'people'); renderView();
+    focusControl(focusables('#list')[0]);
+  }
 }
-function closeEditor() { editing = null; $('editor').hidden = true; renderView(); }
-for (const [id, step] of [['lookPrev', 19], ['lookNext', 1]])
-  $(id).onclick = () => { editing.look = (editing.look + step) % 20; preview(); };
-$('cancelEdit').onclick = closeEditor;
-$('applyEdit').onclick = () => {
-  write($('newName').value.trim());
-  if (!api.isla_edit(editing.id, editing.look)) return say('Escribe un nombre.');
-  closeEditor(); refresh(); save(); say('Cambios guardados.');
+function updateDoll() {
+  const p=state.people[editing.id];
+  residentPortrait($('preview'),{...p,face:editing.face});
+  $('draftName').textContent=$('newName').value.trim() || p.name;
+}
+function profileTab(index) {
+  const draft=editing;
+  draft.tab=index;
+  $('editMessage').textContent='';
+  Array.from($('profileTabs').children).forEach((b,i)=>{
+    b.className=i===index ? 'on' : '';
+    b.setAttribute('aria-pressed',String(i===index));
+  });
+  $('nameLine').hidden=index!==0;
+  $('tastePages').hidden=index!==3;
+  const fields=$('editFields'); fields.textContent='';
+  // Both touch arrows and the D-pad use the same step and keep focus.
+  const stepper = (label, target, key, low, high, describe, icon) => {
+    const row=node('div'), title=node('b',label), value=node('output');
+    row.className='fieldStep';
+    if (icon) {title.textContent=''; title.append(icon,node('span',label));}
+    const showValue=()=>{value.textContent=describe(target[key]);};
+    const arrow=dir=>{
+      const b=node('button');
+      b.setAttribute('aria-label', label + (dir<0?' anterior':' siguiente'));
+      b.className=dir<0?'arrowLeft':'arrowRight';
+      b.onclick=()=>{
+        const v=target[key]+dir;
+        target[key]=v>high ? low : v<low ? high : v;
+        showValue();
+        if (target===draft.face) updateDoll();
+      };
+      return b;
+    };
+    showValue(); row.append(title,arrow(-1),value,arrow(1)); fields.append(row);
+  };
+  if (index===0) {
+    stepper('Edad',draft,'age',1,120,v=>v+(v===1?' año':' años'));
+    stepper('Género',draft,'gender',0,2,v=>GENDERS[v]);
+  } else if (index===1) {
+    ['Piel','Ojos','Peinado','Tono de pelo'].forEach((name,i)=>{
+      const count=[6,4,10,2][i];
+      stepper(name,draft.face,i,0,count-1,v=>(v+1)+' / '+count);
+    });
+  } else if (index===2) {
+    TRAITS.forEach((name,i)=>stepper(name,draft.traits,i,1,8,v=>v+' / 8'));
+  } else if (index===3) {
+    const first=draft.foodPage*4;
+    FOODS.slice(first,first+4).forEach((name,i)=>
+      stepper(name,draft.tastes,first+i,-2,2,v=>TASTE_LABELS[v+2],foodIcon(first+i)));
+    $('tastePage').textContent=(draft.foodPage+1)+' / '+Math.ceil(FOODS.length/4);
+  } else {
+    fields.append(node('strong','¿Quién le atrae?'));
+    ['Mujeres','Hombres','Personas no binarias'].forEach((label,i)=>{
+      const b=node('button',label), bit=1<<i;
+      const mark=()=>{
+        const on=!!(draft.openTo & bit);
+        b.className='romanceChoice'+(on?' on':'');
+        b.setAttribute('aria-pressed',String(on));
+      };
+      b.onclick=()=>{draft.openTo^=bit; mark();};
+      mark(); fields.append(b);
+    });
+    fields.append(node('small','Sin marcar: sin interés romántico.'));
+  }
+  updateDoll();
+}
+function turnTastes(dir) {
+  const n=Math.ceil(FOODS.length/4);
+  editing.foodPage=(editing.foodPage+dir+n)%n;
+  profileTab(3);
+}
+$('prevGallery').onclick=()=>galleryPage(-1);
+$('nextGallery').onclick=()=>galleryPage(1);
+$('prevTastes').onclick=()=>turnTastes(-1);
+$('nextTastes').onclick=()=>turnTastes(1);
+$('newName').oninput=updateDoll;
+$('closeGallery').onclick=$('cancelEdit').onclick=exitProfile;
+$('applyEdit').onclick=()=>{
+  const d=editing, name=$('newName').value.trim();
+  if (!d || d.id<0) return;
+  if (!name || /[\r\n]/.test(name)) {profileTab(0);$('editMessage').textContent='Escribe un nombre.';return;}
+  const values=[...d.traits,d.gender,d.openTo,d.age,...d.face,...d.tastes];
+  write(name+'\n'+values.join(' '));
+  if (!api.isla_profile(d.id)) { $('editMessage').textContent='Revisa los datos.';return; }
+  refresh();
+  const ok=save();
+  exitProfile();
+  $('editMessage').textContent=ok?'Cambios guardados':'Sin espacio para guardar';
 };
+
+
 $('menu').onclick = () => { if (toolsOpen) back(); else show(true); renderView(); };
 $('who').onclick = () => show(true, 'people');
 $('list').onwheel = e => { e.preventDefault(); $('list').scrollLeft += e.deltaY || e.deltaX; };
@@ -955,7 +1097,8 @@ function showProfile(p) {
 
 function backVisit() {
   if (!page) return closeVisit();
-  switchPage(['Comida','Vestimenta','Objeto'].includes(page) ? 'Acciones' : '');
+  switchPage(page.startsWith('Regalar ') ? 'Regalar' :
+    ['Comida','Vestimenta','Objeto'].includes(page) ? 'Acciones' : '');
   renderView();
 }
 $('giftBtn').onclick = () => { switchPage('Regalar'); renderView(); };
@@ -975,7 +1118,7 @@ function mealReaction(id,food) {
 function panel() {
   const p = state.people[selected];
   const open = visiting();
-  const holdTime = open || !!editing; // Nobody wanders off while being looked at.
+  const holdTime = open || !!editing; // Pause even while picking a resident.
   if (holdTime && pausedAt === null) pausedAt = performance.now();
   if (!holdTime && pausedAt !== null) {
     const elapsed = performance.now() - pausedAt;
@@ -985,8 +1128,8 @@ function panel() {
   if (cardFor !== selected) { cardFor = selected; switchPage(); }
   const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
   const key = JSON.stringify([open, selected, urgent, page, p && [
-    p.favorites, p.closest, p.hunger, p.happiness, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
-  ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.outfit, x.away > 0])]);
+    p.favorites, p.closest, p.hunger, p.happiness, p.snacks, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
+  ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.face, x.outfit, x.away > 0])]);
   if (key === shown) return;
   shown = key;
   $('card').hidden = !open;
@@ -1018,11 +1161,14 @@ function panel() {
   if (p.away || !page) return;
   option('‹ Volver', backVisit);
   const withIcon = picture => row.children[row.children.length-1].append(picture);
-  const food = () => FOODS.concat(state.recipes).forEach((name, id) => {
+  const menuFoods = FOODS.concat(state.recipes);
+  const snacks = (p.snacks || []).filter(id=>id>=0);
+  const food = (gift=false) => menuFoods.forEach((name, id) => {
     const qty = state.pantry[id];
     if (!(qty > 0)) return;
-    option(name + ' ×' + qty, () =>
-      use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
+    option(name + ' ×' + qty, () => gift
+      ? use(api.isla_gift_food(selected,id), 'Lo guardará para cuando tenga hambre.', 'No hay espacio para más comida.')
+      : use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
     withIcon(foodIcon(id));
   });
   // Gift numbers follow the core: new outfits first, then the objects.
@@ -1042,7 +1188,15 @@ function panel() {
     option('Objeto', () => switchPage('Objeto'));
     return;
   }
-  if (page === 'Comida') food();
+  if (page === 'Comida') {
+    if (snacks.length) {
+      const first=snacks[0];
+      option('Servir '+menuFoods[first]+' · suyo', () =>
+        use(api.isla_eat_gift(selected), () => mealReaction(selected,first), 'Ya comió suficiente hoy.'));
+      withIcon(foodIcon(first));
+    }
+    food();
+  }
   else if (page === 'Vestimenta') {
     WARDROBE.forEach((name, id) => {
       if (!(p.wardrobe & (1 << id))) return;
@@ -1052,7 +1206,19 @@ function panel() {
     });
   } else if (page === 'Objeto') GIFTS.slice(WARDROBE.length - 1).forEach((name, i) =>
     give(WARDROBE.length - 1 + i, name, '¡Le alegraste el día!', objectIcon(i)));
-  else if (page === 'Regalar') { newClothes(); food(); }
+  else if (page === 'Regalar') {
+    option('Vestimenta', () => switchPage('Regalar ropa'));
+    withIcon(outfitIcon(1));
+    option('Comida', () => switchPage('Regalar comida'));
+    withIcon(foodIcon(0));
+    return;
+  } else if (page === 'Regalar ropa') newClothes();
+  else if (page === 'Regalar comida') {
+    const capacity=p.snacks?.length || 3;
+    $('drawerTitle').textContent='Comida · '+snacks.length+'/'+capacity;
+    if (snacks.length===capacity) return feedback('Ya tiene la despensa llena.');
+    food(true);
+  }
   if (row.children.length === 1) feedback('No hay más artículos disponibles hoy.');
 }
 // Worries and quarrels are answered only when a neighbour asks for help.
@@ -1272,7 +1438,7 @@ function renderKeys(index=0) {
     b.onclick = () => {
       const k = keyboard;
       if (ch === 'Listo' || ch === 'Salir') {
-        if (ch === 'Listo') k.input.value = k.draft;
+        if (ch === 'Listo') { k.input.value = k.draft; k.input.oninput?.(); }
         keyboard = null; $('keys').hidden = true; return;
       }
       if (ch === '⇧') k.caps = !k.caps;
@@ -1290,7 +1456,7 @@ const screenOpen = id => $(id).hidden === false;
 function zone() {
   if (keyboard) return '#letters';
   if (!state) return '#create';
-  if (editing) return '#editor';
+  if (editing) return '#editor'; // Full-screen resident picker or a private draft.
   if (screenOpen('journal')) return '#journal';
   if (visiting()) return page ? '#choices,#social,#cardClose' :
     state.people[selected].away ? '#cardClose' : '#giftBtn,#actionsBtn,#cardClose';
@@ -1332,6 +1498,21 @@ function menuInput(key,scope) {
     }
   }
   const [dx,dy] = directions[key] || [0,0];
+  const field = i>=0 && editing && b.closest?.('.fieldStep');
+  if (field && dy) {
+    const next=dy>0 ? field.nextElementSibling : field.previousElementSibling;
+    if (next) return focusControl(next.querySelector('.'+b.className));
+    // Leave the row as a unit and let the D-pad reach the page and save buttons.
+    const edge=controls.indexOf(field.querySelector(dy>0?'.arrowRight':'.arrowLeft'));
+    return focusControl(controls[(edge+dy+controls.length)%controls.length]);
+  }
+  if (field && dx) {
+    const side=field.querySelector(dx<0?'.arrowLeft':'.arrowRight');
+    side.click(); focusControl(side); return;
+  }
+  if (editing && !keyboard && i>=0 && dy && b.parentElement?.id==='profileTabs') {
+    return focusControl(dy>0 ? focusables('#nameLine,#editFields')[0] : $('applyEdit'));
+  }
   if (i >= 0 && dx && b.tagName === 'SELECT') {
     b.selectedIndex = (b.selectedIndex + dx + b.options.length) % b.options.length;
     return;
@@ -1363,7 +1544,16 @@ function command(key) {
     return;
   }
   if (editing || visiting() || screenOpen('journal')) {
-    if (editing && (key === 'Back' || key === 'Menu')) return closeEditor();
+    if (editing) {
+      if (key === 'Back' || key === 'Menu') return exitProfile();
+      if (key === 'Prev' || key === 'Next') {
+        const dir = key === 'Next' ? 1 : -1;
+        if (editing.id < 0) return galleryPage(dir);
+        profileTab((editing.tab+dir+PROFILE_TABS.length)%PROFILE_TABS.length);
+        focusControl(focusables('#editFields')[0]);
+      }
+      return;
+    }
     if (visiting() && (key === 'Prev' || key === 'Next')) {
       const n = state.people.length;
       selected = (selected+(key === 'Next' ? 1 : -1)+n)%n;
@@ -1437,8 +1627,7 @@ function shortcut(key) {
   if (key === 'Back') {
     pointCursor(false);
     if (plan || origin) return $('cancelPlan').onclick();
-    if (editing) closeEditor();
-    else if (toolsOpen) back();
+    if (toolsOpen) back();
     else if (inside >= 0) leaveRoom();
     else selected = -1;
     return renderView();
@@ -1558,7 +1747,7 @@ function play(stored = null) {
   const frame = () => {
     if (!document.hidden) {
       gamepad();
-      if (visiting()) drawVisitor(); else draw();
+      if (visiting()) drawVisitor(); else if (!editing) draw();
     }
     requestAnimationFrame(frame);
   };

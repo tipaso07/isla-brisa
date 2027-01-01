@@ -99,6 +99,29 @@ API(isla_move) int isla_move(int x, int y, int nx, int ny) {
 API(isla_give) int isla_give(int id, int gift) { return game->give(id, gift); }
 API(isla_wear) int isla_wear(int id, int outfit) { return game->wear(id, outfit); }
 API(isla_feed) int isla_feed(int id, int food) { return game->feed(id, food); }
+API(isla_gift_food) int isla_gift_food(int id, int food) { return game->giftFood(id, food); }
+API(isla_eat_gift) int isla_eat_gift(int id) { return game->eatGift(id); }
+
+// Buffer: UTF-8 name, newline, then the editable fields in the same order as
+// the web draft. Validate before narrowing enum and bit-mask fields.
+API(isla_profile) int isla_profile(int id) {
+    const std::string data(buffer);
+    const auto eol = data.find('\n');
+    if (eol == std::string::npos || data.find('\r') != std::string::npos) return 0;
+    const std::string fields = data.substr(eol + 1);
+    Reader in(fields);
+    const auto field = [&](int min, int max) { return static_cast<int>(in.get(min, max)); };
+    Profile p;
+    p.name = data.substr(0, eol);
+    p.personality = {field(1,8), field(1,8), field(1,8), field(1,8)};
+    p.gender = static_cast<Gender>(field(0,2));
+    p.openTo = static_cast<std::uint8_t>(field(0,7));
+    const int age = field(1,120);
+    Appearance face{field(0,5), field(0,3), field(0,9), field(0,1)};
+    std::array<int, kFoodCount> tastes{};
+    for (int& v : tastes) v = field(-2,2);
+    return in.ok() && in.done() && game->editProfile(id, p, age, face, tastes);
+}
 API(isla_worry) int isla_worry(int id) { return game->solveWorry(id); }
 API(isla_reconcile) int isla_reconcile(int a, int b) { return game->reconcile(a, b); }
 API(isla_confession) int isla_confession(int a, int b, int yes) { return game->answerConfession(a, b, yes); }
@@ -139,6 +162,18 @@ API(isla_state) const char* isla_state() {
         if (i) s += ',';
         s += "{\"name\":";
         quote(s, c.profile.name);
+        const auto& p = c.profile;
+        const auto& aFace = c.face;
+        s += ",\"age\":" + num(c.age) + ",\"gender\":" + num(static_cast<int>(p.gender)) +
+             ",\"openTo\":" + num(p.openTo) + ",\"traits\":[" + num(p.personality.energy) + "," +
+             num(p.personality.talk) + "," + num(p.personality.expression) + "," + num(p.personality.decision) +
+             "],\"face\":[" + num(aFace.skin) + "," + num(aFace.eyes) + "," + num(aFace.hair) + "," + num(aFace.color) +
+             "],\"snacks\":" + ids(c.snacks) + ",\"tastes\":[";
+        for (int n = 0; n < kFoodCount; ++n) {
+            if (n) s += ',';
+            s += num(c.taste[n]);
+        }
+        s += "]";
         s += ",\"favorites\":" + ids(t.favorites(i)) + ",\"closest\":" + ids(t.closest(i));
         s += ",\"reactions\":[";
         for (int n = 0; n < kFoodCount + static_cast<int>(t.recipes().size()); ++n) {

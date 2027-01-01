@@ -280,7 +280,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(8); // v8 appends each neighbour's food discoveries to v7
+    out.put(9); // independent appearance, age and meals saved for later
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -299,7 +299,7 @@ std::string Game::save() const {
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    const int version = static_cast<int>(in.get(6, 8));
+    const int version = static_cast<int>(in.get(6, 9));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;

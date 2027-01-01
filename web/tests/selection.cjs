@@ -16,7 +16,7 @@ function game() {
   const data = { w: 40, h: 30, tiles: '0'.repeat(1200), people, objects: [],
     level: 1, xp: 0, hour: 10, pairs: [], recipes: [], news: [],
     pantry: [2, 0, 1], gifts: [1, 1, 0, 0, 1, 0] };
-  const context = new Proxy({}, {get: (o, k) => o[k] || (()=>{})});
+  const context = new Proxy({getImageData:()=>({data:new Uint8Array(16*32*4)})}, {get: (o, k) => o[k] || (()=>{})});
   const elements = {};
   function element() {
     return { children: [], dataset: {}, style:{}, focus(){}, getContext: () => context,
@@ -35,7 +35,7 @@ function game() {
     localStorage: {setItem: (key, value) => { writes++; saved = JSON.parse(value); }}
   });
   const run = code => vm.runInContext(code, env, {timeout: 2500});
-  run(source + '\napi=apiMock; read = value => value; cam={x:0,y:0}; zoom=1; art.person0={}; art.person1={}; loadCatalog([[1,2,3,-1],[1,2,2,-1],[1,5,5,3],[1,5,5,1],[2,2,3,-1],[3,6,9,3],[3,4,4,2],[1,2,3,-1]]); refresh();');
+  run(source + '\napi=apiMock; read = value => value; cam={x:0,y:0}; zoom=1; art.skin0=art.skin1=art.eyes0=art.eyes1=art.outfit0=art.hair0=art.hair1={}; loadCatalog([[1,2,3,-1],[1,2,2,-1],[1,5,5,3],[1,5,5,1],[2,2,3,-1],[3,6,9,3],[3,4,4,2],[1,2,3,-1]]); refresh();');
   people[0].x++; people[1].x--;
   run('refresh(true);');
   const event = (name, x, y, id = 1) => elements.c['onpointer'+name]({clientX:10+x/2,clientY:20+y/2,pointerId:id});
@@ -277,13 +277,13 @@ test('armario personal: regalar no viste, cambiar no modifica el look', () => {
   g.elements.actionsBtn.onclick();buttons()[2].onclick();
   assert.deepEqual(names(), ['‹ Volver','Inicial']);
   buttons()[0].onclick();buttons()[0].onclick();
-  g.elements.giftBtn.onclick();
+  g.elements.giftBtn.onclick();buttons()[1].onclick();
   assert.match(names()[1], /Cielo/);
   g.run('api.isla_give=(i,k)=>{if(i!==0||k!==0) throw Error();return true}');
   g.people[0].wardrobe=3;g.data.gifts[0]=0;
   buttons()[1].onclick();
   assert.ok(!names().some(name=>name.includes('Cielo')));
-  buttons()[0].onclick();g.elements.actionsBtn.onclick();buttons()[2].onclick();
+  buttons()[0].onclick();buttons()[0].onclick();g.elements.actionsBtn.onclick();buttons()[2].onclick();
   assert.deepEqual(names(), ['‹ Volver','Inicial','Cielo']);
   assert.equal(g.people[0].outfit,0);
   g.run('api.isla_wear=(i,k)=>i===0&&k===1');
@@ -423,8 +423,13 @@ test('Acciones no ofrece editar, amistar ni viajar; Regalar ofrece ropa y comida
   assert.equal(el.social.children.length,0);
   assert.equal(el.choices.children.length,4);
   g.run('backVisit()'); el.giftBtn.onclick();
-  const names=el.choices.children.map(b=>b.text);
-  assert.deepEqual(names,['‹ Volver','Cielo ×1','Arena ×1','Arroz ×2','Pan ×1']);
+  const names=()=>el.choices.children.map(b=>b.text);
+  assert.deepEqual(names(),['‹ Volver','Vestimenta','Comida']);
+  el.choices.children[1].onclick();
+  assert.deepEqual(names(),['‹ Volver','Cielo ×1','Arena ×1']);
+  assert.ok(el.choices.children.slice(1).every(b=>b.children.length===1));
+  el.choices.children[0].onclick(); el.choices.children[2].onclick();
+  assert.deepEqual(names(),['‹ Volver','Arroz ×2','Pan ×1']);
   assert.ok(el.choices.children.slice(1).every(b=>b.children.length===1));
 });
 
@@ -441,7 +446,8 @@ test('el reloj se detiene mientras se edita desde la bandeja',()=>{
   const g=game();
   g.run('let steps=0; api.isla_tick=()=>steps++; play(); openEditor(0)');
   g.tick(); assert.equal(g.run('steps'),0);
-  g.elements.cancelEdit.onclick(); g.tick(); assert.equal(g.run('steps'),1);
+  g.elements.cancelEdit.onclick(); g.tick(); assert.equal(g.run('steps'),0);
+  g.elements.closeGallery.onclick(); g.tick(); assert.equal(g.run('steps'),1);
 });
 
 test('no se consume ni guarda un plato rechazado',()=>{
@@ -453,4 +459,94 @@ test('no se consume ni guarda un plato rechazado',()=>{
   assert.equal(el.percent.text,'80%');
   assert.equal(g.run('state.pantry[0]'),2);
   assert.deepEqual(g.counts(),[0,2]);
+});
+
+test('silueta → galería → perfil: borrador aislado, sin ropa ni vínculos',()=>{
+  const g=game(), el=g.elements;
+  Object.assign(g.people[1],{outfit:2,wardrobe:5,age:31,gender:1,openTo:2,traits:[2,4,1,5],
+    face:[1,2,7,1],tastes:Array(12).fill(0)});
+  g.run("refresh();show(true,'people')");
+  el.list.children[0].onclick();
+  assert.equal(el.gallery.hidden,false);
+  assert.equal(el.residents.children.length,2);
+  el.residents.children[1].onclick();
+  assert.equal(el.gallery.hidden,true);
+  assert.equal(el.profileForm.hidden,false);
+  assert.deepEqual(el.profileTabs.children.map(b=>b.text),['Datos','Apariencia','Carácter','Gustos','Romance']);
+  const step = i=>el.editFields.children[i].children[3].onclick();
+  step(0);
+  el.profileTabs.children[1].onclick(); step(0); step(2);
+  assert.equal(g.run('editing.age'),32);
+  assert.equal(g.run('editing.face.join()'),'2,2,8,1');
+  assert.equal(g.run('state.people[1].face.join()'),'1,2,7,1');
+  g.run("command('Back')");
+  assert.equal(el.gallery.hidden,false);
+  el.residents.children[1].onclick();
+  assert.equal(g.run('editing.age'),31);
+  el.newName.value='  Mar  ';
+  step(0);
+  el.profileTabs.children[1].onclick(); step(1);
+  el.profileTabs.children[2].onclick(); step(1);
+  el.profileTabs.children[3].onclick(); el.nextTastes.onclick(); step(0);
+  el.profileTabs.children[4].onclick();el.editFields.children[1].onclick();
+  g.run('let payload,who;write=s=>{payload=s}; api.isla_profile=id=>{who=id;return true}');
+  el.applyEdit.onclick();
+  assert.equal(g.run('who'),1);
+  assert.equal(g.run('payload'),'Mar\n2 5 1 5 1 3 32 1 3 7 1 0 0 0 0 1 0 0 0 0 0 0 0');
+  assert.equal(g.run('state.people[1].outfit'),2);
+  assert.equal(g.run('state.people[1].wardrobe'),5);
+  assert.equal(g.counts()[0],1);
+  assert.equal(el.gallery.hidden,false);
+  g.run("command('Back')");
+  assert.equal(el.editor.hidden,true);
+});
+
+test('regalar guarda comida; servir usa solo la porción del vecino',()=>{
+  const g=game(), el=g.elements, buttons=()=>el.choices.children;
+  g.people[0].snacks=[-1,-1,-1];
+  g.run('refresh(); selected=0;renderView();api.isla_gift_food=(i,id)=>i===0&&id===2');
+  el.giftBtn.onclick();buttons()[2].onclick();
+  g.people[0].snacks[0]=2;g.data.pantry[2]=0;
+  buttons()[2].onclick();
+  assert.equal(g.run('state.people[0].hunger'),20);
+  assert.equal(g.run('state.pantry[2]'),0);
+  buttons()[0].onclick();buttons()[0].onclick();
+  el.actionsBtn.onclick();buttons()[1].onclick();
+  assert.match(buttons()[1].text,/Servir Pan/);
+  g.run('api.isla_eat_gift=i=>i===0');
+  g.people[0].snacks[0]=-1;
+  buttons()[1].onclick();
+  assert.equal(g.run('state.pantry[2]'),0);
+  assert.equal(g.counts()[0],2);
+});
+
+test('una isla con varios grupos vuelve a la página del vecino y no guarda al cancelar',()=>{
+  const g=game(), el=g.elements;
+  g.people.push(...[2,3,4,5,6].map(i=>({...g.people[0],name:'Prueba '+i})));
+  g.run('refresh();openEditor();command("Next")');
+  assert.equal(el.galleryPage.text,'2 / 3');
+  el.residents.children[2].onclick();
+  assert.equal(g.run('editing.id'),5);
+  g.run('command("Next")');
+  assert.equal(g.run('editing.tab'),1);
+  g.run('command("Back")');
+  assert.equal(el.galleryPage.text,'2 / 3');
+  el.nextGallery.onclick();
+  assert.equal(el.residents.children.length,1);
+  el.residents.children[0].onclick();
+  el.newName.value='  ';
+  el.applyEdit.onclick();
+  assert.equal(g.run('editing.id'),6);
+  assert.equal(g.counts()[0],0);
+  assert.match(el.editMessage.text,/nombre/);
+});
+
+test('el retrato combina piel y ojos independientes con la prenda puesta',()=>{
+  const g=game();
+  g.run(`const layers=[];
+    for (const k of ['skin2','eyes3','outfit2','hair9','hair8']) art[k]={id:k};
+    $('preview').getContext('2d').drawImage=img=>{ if(img.id) layers.push(img.id) };
+    const p={look:0,face:[2,3,4,1],outfit:2};
+    sheetOf(p);sheetOf({...p,face:[2,3,4,0]});sheetOf(p)`);
+  assert.equal(g.run('layers.join()'),'skin2,eyes3,outfit2,hair9,skin2,eyes3,outfit2,hair8');
 });

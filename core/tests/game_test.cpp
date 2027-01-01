@@ -43,7 +43,16 @@ static void belongings() {
 
     CHECK(restored.town().character(0).tasted == 1);
     CHECK(restored.town().character(1).tasted == (1 | (1 << kFoodCount)));
-    auto v7 = saved;
+    auto v8 = saved;
+    // Age, four independently editable layers, three saved foods and a final marker.
+    for (int i = 0; i < (5 + kSnackSlots) * town.size() + 1; ++i)
+        v8.erase(v8.rfind(' ', v8.size() - 2) + 1);
+    v8[0] = '8';
+    CHECK(restored.load(v8));
+    CHECK(restored.town().character(0).tasted == 1 && restored.town().character(0).outfit == 1);
+    CHECK(restored.town().character(0).age == 20 && restored.town().character(0).snacks[0] == -1);
+    CHECK(restored.town().character(0).face.hair == 2);
+    auto v7 = v8;
     for (int i = 0; i <= town.size(); ++i)
         v7.erase(v7.rfind(' ', v7.size() - 2) + 1);
     v7[0] = '7';
@@ -91,7 +100,59 @@ static void visitProfile() {
                                        friends[0] == j || friends[1] == j);
 }
 
+static void profilesAndGifts() {
+    Game g(7), restored(18);
+    CHECK(g.addCharacter({"Ana"}) == 0 && g.addCharacter({"Leo"}) == 1);
+    CHECK(g.give(0, 0) && g.wear(0, 1));
+    const auto& town = g.town();
+    const int hunger = town.character(0).hunger;
+    CHECK(!g.giftFood(-1, 0) && !g.giftFood(0, -1));
+    CHECK(g.giftFood(0, 1) && g.giftFood(0, 0) && g.giftFood(0, 2));
+    CHECK(!g.giftFood(0, 3) && town.portions(3) == 2 && !g.eatGift(1));
+    CHECK(town.character(0).hunger == hunger && town.character(0).tasted == 0);
+    Profile profile{"Sol", {1, 8, 3, 5}, Gender::NonBinary, 5};
+    std::array<int, kFoodCount> tastes{};
+    tastes[1] = 2; tastes[4] = -2;
+    Appearance face{5, 2, 9, 0};
+    const auto before = g.save();
+    CHECK(!g.editProfile(0, profile, 0, face, tastes));
+    CHECK(!g.editProfile(0, profile, 35, {5, 4, 9, 0}, tastes));
+    tastes[11] = 3;
+    CHECK(!g.editProfile(0, profile, 35, face, tastes));
+    CHECK(g.save() == before);
+    tastes[11] = 0;
+    CHECK(g.editProfile(0, profile, 35, face, tastes));
+    const auto snapshot = g.save();
+    CHECK(restored.load(snapshot));
+    const auto& t = restored.town();
+    const auto& c = t.character(0);
+    CHECK(c.profile.name == "Sol" && c.age == 35 && c.profile.openTo == 5);
+    CHECK(c.profile.gender == Gender::NonBinary && c.profile.personality.talk == 8);
+    CHECK(c.face.skin == 5 && c.face.eyes == 2 && c.face.hair == 9 && c.face.color == 0);
+    CHECK(c.taste == tastes && c.outfit == 1 && c.wardrobe == 3);
+    CHECK(t.character(1).profile.name == "Leo" && t.character(1).wardrobe == 1);
+    CHECK(c.snacks[0] == 1 && c.snacks[1] == 0 && c.snacks[2] == 2 && t.portions(1) == 1);
+    CHECK(restored.eatGift(0) && c.tasted == 2 && t.portions(1) == 1 && c.snacks[0] == 0);
+    CHECK(restored.eatGift(0) && restored.eatGift(0) && !restored.eatGift(0));
+    CHECK(restored.giftFood(0, 4) && !restored.eatGift(0) && c.snacks[0] == 4);
+    CHECK(restored.wear(0, 0) && restored.wear(0, 1) && !restored.wear(1, 1));
+
+    Town sim(11);
+    sim.add({"Ana"}); sim.add({"Leo"});
+    CHECK(sim.chat(0,1));
+    const int score = sim.friendship(0,1);
+    CHECK(sim.editProfile(0, profile, 35, face, tastes));
+    CHECK(sim.friendship(0,1) == score && sim.character(1).age == 20);
+    CHECK(sim.giftFood(0, 0));
+    sim.catchUp(9);
+    CHECK(sim.character(0).snacks[0] == 0);
+    sim.passHour();
+    CHECK(sim.character(0).snacks[0] == -1 && sim.character(0).hunger == 25);
+    CHECK(sim.character(0).tasted == 1 && sim.portions(0) == 1);
+}
+
 int main() {
+    profilesAndGifts();
     visitProfile();
     belongings();
     Game g(3);

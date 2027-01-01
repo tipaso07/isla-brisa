@@ -47,6 +47,7 @@ int Town::add(const Profile& profile) {
     }
     Character c;
     c.profile = profile;
+    c.face = preset(profile.look);
     for (int& t : c.taste) t = random(3) - 1;
     const int favorite = random(kFoodCount);
     const int hated = (favorite + 1 + random(kFoodCount - 1)) % kFoodCount;
@@ -59,7 +60,31 @@ int Town::add(const Profile& profile) {
 bool Town::edit(int id, const std::string& name, int look) {
     if (!valid(id) || name.empty() || name.size() > 48 || look < 0 || look >= kLooks) return false;
     people_[id].profile.name = name;
+    if (people_[id].profile.look != look) people_[id].face = preset(look);
     people_[id].profile.look = look;
+    return true;
+}
+
+bool Town::editProfile(int id, const Profile& profile, int age, Appearance face,
+                       const std::array<int, kFoodCount>& tastes) {
+    const auto& p = profile.personality;
+    if (!valid(id) || profile.name.empty() || profile.name.size() > 48 ||
+        profile.name.find_first_not_of(" \t\r\n") == std::string::npos ||
+        !validSlider(p.energy) || !validSlider(p.talk) || !validSlider(p.expression) ||
+        !validSlider(p.decision) || static_cast<int>(profile.gender) > 2 || profile.openTo > 7 ||
+        age < 1 || age > 120 || face.skin < 0 || face.skin >= 6 || face.eyes < 0 || face.eyes >= 4 ||
+        face.hair < 0 || face.hair >= 10 || face.color < 0 || face.color >= 2) return false;
+    for (int v : tastes) if (v < -2 || v > 2) return false;
+
+    // Never recreate an islander or overwrite a link, an outfit or a discovery.
+    Character& c = people_[id];
+    c.profile.name = profile.name;
+    c.profile.personality = p;
+    c.profile.gender = profile.gender;
+    c.profile.openTo = profile.openTo;
+    c.age = age;
+    c.face = face;
+    c.taste = tastes;
     return true;
 }
 
@@ -185,6 +210,28 @@ bool Town::serve(int id, int food) {
     if (!feed(id, food)) return false;
     people_[id].tasted |= 1 << food;
     --pantry_[food];
+    return true;
+}
+
+bool Town::giftFood(int id, int food) {
+    if (!valid(id) || people_[id].away || food < 0 ||
+        food >= kFoodCount + static_cast<int>(recipes_.size()) || !pantry_[food]) return false;
+    for (int& slot : people_[id].snacks) {
+        if (slot != -1) continue;
+        slot = food;
+        --pantry_[food];
+        return true;
+    }
+    return false;
+}
+
+bool Town::eatGift(int id) {
+    if (!valid(id)) return false;
+    auto& box = people_[id].snacks;
+    if (box[0] < 0 || !feed(id, box[0])) return false;
+    people_[id].tasted |= 1 << box[0];
+    for (int n = 1; n < kSnackSlots; ++n) box[n-1] = box[n];
+    box.back() = -1;
     return true;
 }
 
@@ -380,6 +427,7 @@ void Town::passHour() {
             continue;
         }
         c.hunger = clamp(c.hunger + 4, 0, 100);
+        if (c.hunger >= 60 && c.snacks[0] >= 0) eatGift(i);
         if (c.hunger >= 80) c.happiness = clamp(c.happiness - 1, 0, 100);
         if (!c.worried && random(100) < 3) {
             c.worried = true;
@@ -444,7 +492,13 @@ void Town::saveItems(Writer& out) const {
         out.put(c.outfit);
     }
     for (const auto& c : people_) out.put(c.tasted);
-    out.put(8); // a truncated multi-digit food mask could itself be a valid mask
+    out.put(8); // v8 terminator
+    for (const auto& c : people_) {
+        out.put(c.age);
+        for (int part : {c.face.skin, c.face.eyes, c.face.hair, c.face.color}) out.put(part);
+        for (int food : c.snacks) out.put(food);
+    }
+    out.put(9);
 }
 
 bool Town::loadItems(Reader& in, int version) {
@@ -463,6 +517,23 @@ bool Town::loadItems(Reader& in, int version) {
         const int count = kFoodCount + static_cast<int>(recipes_.size());
         for (auto& c : people_) c.tasted = static_cast<int>(in.get(0, (1 << count) - 1));
         if (in.get(8, 8) != 8) return false;
+    }
+    if (version >= 9) {
+        const int last = kFoodCount + static_cast<int>(recipes_.size()) - 1;
+        for (auto& c : people_) {
+            c.age = static_cast<int>(in.get(1, 120));
+            c.face.skin = static_cast<int>(in.get(0, 5));
+            c.face.eyes = static_cast<int>(in.get(0, 3));
+            c.face.hair = static_cast<int>(in.get(0, 9));
+            c.face.color = static_cast<int>(in.get(0, 1));
+            bool empty = false;
+            for (int& food : c.snacks) {
+                food = static_cast<int>(in.get(-1, last));
+                if (empty && food >= 0) return false;
+                empty = food < 0;
+            }
+        }
+        if (in.get(9, 9) != 9) return false;
     }
     return in.ok();
 }
@@ -535,6 +606,7 @@ bool Town::load(Reader& in) {
         c.away = in.get(0, 8);
         c.travelled = in.get(0, 1) == 1;
         p.look = in.get(0, kLooks - 1);
+        c.face = preset(p.look);
         for (int& v : c.taste) v = in.get(-2, 2);
         people_.push_back(c);
     }

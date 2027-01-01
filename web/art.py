@@ -138,24 +138,19 @@ def character_layers(add):
             return None
         return src.crop((0, 0, 384, 96))
 
-    looks = []
-    for i in range(20):
-        body = layer(f'Body_{1 + i % 6:02d}.png')
-        eyes = layer(f'Eyes_{1 + i % 4:02d}.png')
-        hair = layer(f'Hairstyle_{1 + i // 2:02d}_{1 + i % 2:02d}.png')
-        if any(part is None for part in (body, eyes, hair)):
-            return False
-        body.alpha_composite(eyes)
-        looks.append((body, hair))
-    outfits = [layer(f'Outfit_01_{i:02d}.png') for i in range(1, 6)]
-    if any(part is None for part in outfits):
+    # Pack each part once. Eyes must remain separate from skin for live editing.
+    parts = {
+        'skin': [f'Body_{i:02d}.png' for i in range(1, 7)],
+        'eyes': [f'Eyes_{i:02d}.png' for i in range(1, 5)],
+        'hair': [f'Hairstyle_{n:02d}_{t:02d}.png' for n in range(1, 11) for t in (1, 2)],
+        'outfit': [f'Outfit_01_{i:02d}.png' for i in range(1, 6)],
+    }
+    layers = {f'{kind}{i}': layer(name) for kind, names in parts.items()
+              for i, name in enumerate(names)}
+    if any(image is None for image in layers.values()):
         return False
-    # The browser caches body + clothing + hair, not 20 x 5 baked PNGs.
-    for i, (body, hair) in enumerate(looks):
-        add(f'body{i}', body, trim=False)
-        add(f'hair{i}', hair, trim=False)
-    for i, shirt in enumerate(outfits):
-        add(f'outfit{i}', shirt, trim=False)
+    for key, image in layers.items():
+        add(key, image, trim=False)
     return True
 
 

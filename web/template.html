@@ -101,10 +101,7 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #card button:focus-visible,#journal button:focus-visible{outline:3px solid #115687;outline-offset:-4px}
 #game.inVisit #pointer,#game.inVisit #menu,#game.inVisit #hud,#game.inVisit #exitRoom{display:none}
 #alert{position:absolute;top:6px;left:6px;padding:5px 9px;background:#ffc94d;border:2px solid #353d3b}
-#editor{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#17323fe6;z-index:2}
-#editor .row{align-items:center}#editor button{padding:5px 10px}#editor input{width:140px;border-radius:8px;border:0;padding:5px 8px;text-align:center}
-#chips{display:flex;gap:6px;max-width:100%;overflow-x:auto}#chips button{padding:3px}#chips canvas{display:block}
-#preview{width:40px;height:80px}
+
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
 canvas.face{width:48px;height:96px;border-radius:0}
 #msg{color:#ffe9a8;text-align:center}#news{font-size:12px;text-align:center}
@@ -172,10 +169,57 @@ button,input,select,textarea{font-family:Isla,monospace}
 #pickList canvas{order:-1;flex:none;width:6cqw;height:6cqw;image-rendering:pixelated}
 #thought:after{width:calc(var(--px) * 7);height:calc(var(--px) * 5);left:46%;border:0;transform:none;
  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 5' shape-rendering='crispEdges'%3E%3Cpath fill='%23253a40' d='M0 0H7V2H6V3H5V4H4V5H3V4H2V3H1V2H0Z'/%3E%3Cpath fill='%23fffdf2' d='M1 0H6V2H5V3H4V4H3V3H2V2H1Z'/%3E%3C/svg%3E") center/100% 100%}
-#editor button,#editor input{background:#fff3c6;color:#253c42;border:0;margin:3px;
- box-shadow:0 -3px #353d3b,0 3px #353d3b,-3px 0 #353d3b,3px 0 #353d3b}
-#editor #chips button.on{background:#ffc94d}
-#editor #applyEdit{background:#c4ee9e}
+/* Each sheet stays inside the 480 x 320 game. Use only the screen as size container. */
+#editor,#editor *{box-sizing:border-box}
+#editor{position:absolute;inset:0;z-index:6;background:#246665;color:#264041;
+  font:normal 3.24cqw/1 Isla,monospace;--rim:.51cqw solid #263e42;--gap:1.25cqw}
+#editor section{height:100%;display:grid;grid-template-rows:8.3cqw 1fr 8.3cqw;gap:1.65cqw;padding:2cqw}
+#editor :is(header,footer,#tastePages){display:flex;align-items:stretch;gap:var(--gap);justify-content:space-between}
+#editor :is(button,input){min-width:0;margin:0;background:#fff4ce;color:#263e42;
+  border:var(--rim);box-shadow:inset 0 -.7cqw #dfba77,inset 0 .55cqw #fffdf1;
+  font:inherit;padding:0 1.8cqw .4cqw;display:flex;align-items:center;justify-content:center}
+#editor input{background:#fffcf0;box-shadow:inset 0 .65cqw #e8dabb;height:8.8cqw}
+#editor :is(.on,#applyEdit){background:#ffd564;box-shadow:inset 0 -.7cqw #d58b47,inset 0 .6cqw #fff3b6}
+#editor #applyEdit{background:#b9ea88;box-shadow:inset 0 -.7cqw #78bb73,inset 0 .6cqw #eeffd4}
+#editor :is(button,input):focus-visible{outline:.65cqw solid #fb773f;outline-offset:-1cqw}
+#editor canvas{image-rendering:pixelated}
+#gallery h2{color:#fff4ce;margin:0;align-self:center;text-shadow:0 .6cqw #203f46;font-size:5.2cqw}
+#residents{display:grid;gap:1.6cqw;grid-template-columns:repeat(3,minmax(0,1fr))}
+#residents button{flex-direction:column;gap:1.3cqw;padding:1.25cqw 1.25cqw 2.2cqw;justify-content:space-between}
+#editor .islandPortrait{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;position:relative;isolation:isolate;
+  background:linear-gradient(#82d4da 60%,#fff4cc 60% 62%,#48b7bd 62% 65%,#65cbd0 65% 72%,#f6d28d 72% 76%,#a8d763 76% 82%,#7abc71 82%);overflow:hidden}
+#editor .islandPortrait:before{content:"";position:absolute;left:8%;top:16%;width:7cqw;height:1.7cqw;z-index:-1;
+  background:#edfff0;box-shadow:1.5cqw -1.25cqw #edfff0,15cqw 5cqw #edfff0,12.5cqw 6cqw #edfff0}
+#residents .islandPortrait{height:30cqw;padding-bottom:1.8cqw}
+#editor .islandPortrait canvas{width:13.3333cqw}
+#editor :is(#residents b,#draftName){padding:0 .4cqw;width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:center}
+#editor small{font-size:2.85cqw}
+#editor footer button{min-width:22cqw}
+#gallery footer{justify-content:center;gap:4cqw}
+#editor :is(#galleryPage,#tastePage){align-self:center}
+#galleryPage{color:#fff4ce}
+#editMessage:not(:empty){position:absolute;bottom:3cqw;left:50%;transform:translateX(-50%);padding:1cqw;
+  pointer-events:none;white-space:nowrap;background:#203f46;color:#fff4ce;font-size:2.8cqw}
+#profileTabs button{flex:auto;font-size:3cqw;padding-inline:.6cqw}
+#editMiddle{display:grid;grid-template-columns:26cqw 1fr;border:var(--rim);background:#fffae5;min-height:0}
+#editMiddle .islandPortrait{border-right:var(--rim);gap:2cqw;padding-bottom:2cqw}
+#editMiddle .islandPortrait canvas{width:16.6667cqw}
+#draftName{font-size:2.9cqw}
+#editPanel,#editFields{display:flex;flex-direction:column;gap:1cqw;justify-content:center}
+#editPanel{padding:1.2cqw 1.6cqw;min-width:0}
+#editor #nameLine{display:grid;grid-template-columns:30% 1fr;align-items:center}
+#editFields .fieldStep{display:grid;grid-template-columns:1fr 8cqw 20cqw 8cqw;align-items:center;height:8.3cqw}
+#editFields b{display:flex;align-items:center;gap:.8cqw;white-space:nowrap}
+#editFields canvas{width:4.2cqw;height:4.2cqw}
+#editFields output{font-size:2.87cqw;text-align:center}
+#editFields .fieldStep button{height:100%;padding:0}
+#editFields .fieldStep button:after{content:"";width:1.8cqw;height:3.6cqw;background:#29454a;
+  clip-path:polygon(0 0,33% 0,33% 17%,66% 17%,66% 33%,100% 33%,100% 67%,66% 67%,66% 83%,33% 83%,33% 100%,0 100%)}
+#editFields .arrowLeft:after{transform:scaleX(-1)}
+#editFields .romanceChoice{height:8.6cqw}
+#editFields .romanceChoice:before{content:'';width:2.4cqw;height:2.4cqw;border:var(--rim);margin-right:1.2cqw;background:#fffdf0}
+#editFields .romanceChoice.on:before{background:#246665}
+#editor #tastePages{height:7cqw;align-items:stretch;font-size:2.9cqw}
 #create button,#create input:not([type]),#create input[type=text],#create select,#create textarea{background:#fff3c6;color:#253c42;border:2px solid #353d3b;box-shadow:inset 0 -3px #dcb573}
 #create fieldset{border:2px solid #8fc7b8}
 #create input[type=range]{appearance:none;-webkit-appearance:none;background:transparent;height:16px}
@@ -242,7 +286,26 @@ button,input,select,textarea{font-family:Isla,monospace}
   <button id="pencil" title="Editar isla" aria-label="Editar isla"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36394c" d="M1 15L2 10L11 1H13L15 3V5L6 14Z"/><path fill="#f7b734" d="M3 10L10 3L13 6L6 13Z"/><path fill="#f58476" d="M11 2L12 2L14 4V5L13 6L10 3Z"/><path fill="#ffe2a2" d="M3 10L6 13L3 13Z"/></svg></button>
   <button id="who" aria-label="Vecinos" aria-controls="list" aria-expanded="false"></button>
 </div>
-<div id="editor" role="dialog" aria-label="Editar vecinos" hidden><div id="chips"></div><div class="row"><button id="lookPrev" aria-label="Apariencia anterior">‹</button><canvas id="preview" width="16" height="32"></canvas><button id="lookNext" aria-label="Apariencia siguiente">›</button></div><input id="newName" maxlength="12" aria-label="Nombre" placeholder="Nombre"><div class="row"><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></div></div>
+<div id="editor" role="dialog" aria-label="Editar vecinos" aria-modal="true" hidden>
+  <section id="gallery">
+    <header><h2>Editar vecinos</h2><button id="closeGallery">Volver</button></header>
+    <div id="residents"></div>
+    <footer><button id="prevGallery">Anterior</button><b id="galleryPage"></b><button id="nextGallery">Siguiente</button></footer>
+  </section>
+  <section id="profileForm" hidden>
+    <header id="profileTabs"></header>
+    <div id="editMiddle">
+      <div class="islandPortrait"><canvas id="preview" width="16" height="32"></canvas><b id="draftName"></b></div>
+      <div id="editPanel">
+        <label id="nameLine">Nombre<input id="newName" type="text" maxlength="12" autocomplete="off"></label>
+        <div id="editFields"></div>
+        <div id="tastePages" hidden><button id="prevTastes">Anterior</button><b id="tastePage"></b><button id="nextTastes">Siguiente</button></div>
+      </div>
+    </div>
+    <footer><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></footer>
+  </section>
+  <span id="editMessage" role="status"></span>
+</div>
 <div id="journal" hidden role="dialog" aria-label="Noticias y cocina">
 <button id="closeBook">‹ Isla</button>
 <div id="news"></div>

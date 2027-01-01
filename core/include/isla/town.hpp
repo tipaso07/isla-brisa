@@ -47,8 +47,22 @@ struct Profile {
     int look = 0;            // 0 .. kLooks-1
 };
 
+// Keep v6–8 preset numbers valid, but edit the four sprite layers independently.
+struct Appearance {
+    int skin = 0;
+    int eyes = 0;
+    int hair = 0;
+    int color = 0;
+};
+
+inline Appearance preset(int look) { return {look % 6, look % 4, look / 2, look % 2}; }
+constexpr int kSnackSlots = 3;
+
 struct Character {
     Profile profile;
+    int age = 20;
+    Appearance face;
+    std::array<int, kSnackSlots> snacks{{-1, -1, -1}}; // FIFO; -1 means free
     int outfit = 0;
     int wardrobe = 1; // bit 0 is always owned, independently of the look
     int hunger = 20;    // 0 full .. 100 starving
@@ -85,6 +99,8 @@ public:
     const Character& character(int id) const { return people_.at(id); }
     // Changes name and appearance only; everything else about the character stays.
     bool edit(int id, const std::string& name, int look);
+    bool editProfile(int id, const Profile& profile, int age, Appearance face,
+                     const std::array<int, kFoodCount>& tastes);
 
     Bond bond(int a, int b) const;
     int friendship(int from, int to) const; // -100 .. 100, not symmetric
@@ -98,6 +114,8 @@ public:
     // Autonomous shop meals do not come from the player's pantry.
     bool feed(int id, int food);
     bool serve(int id, int food);
+    bool giftFood(int id, int food); // transfer; no meal or XP until eaten
+    bool eatGift(int id);
     bool give(int id, int gift);
     bool wear(int id, int outfit);
     int reaction(int id, int food) const; // only reveals dishes already served
