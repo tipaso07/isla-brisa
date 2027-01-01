@@ -27,6 +27,27 @@ public:
         bool chatted = false;
     };
     const Visit& visit(int id) const { return walkers_.at(id).visit; }
+    // Picking someone up is transient. Their stable pose remains reserved until release.
+    bool lift(int id);
+    int lifted() const { return lifted_; }
+    int restoredCell() const { return restoredCell_; }
+    void clearBodies() { bodies_.clear(); }
+    bool canDrop(int id, Point to) const;
+    bool drop(int id, Point to, bool commit);
+    // Web layouts use 8 pixel steps and a 32x32 body. Cells are reachability
+    // from the door after applying the very same furniture used for drawing.
+    static constexpr int kRoomCols = 60, kRoomRows = 40, kStride = 8;
+    void roomFloor(int room, const std::string& mask);
+    void roomBody(int id, Point p);
+
+    // One record for both speakers. Targets are tiles outside, room pixels inside.
+    struct Encounter {
+        int first, second, elapsed;
+        Point left, right;
+        bool chatted = false;
+    };
+    static constexpr int kGather = 4, kGoodbye = kGather + 2*kTurn;
+    const Encounter* encounter(int id) const;
     void tick();
     void catchUp(int hours);
 
@@ -90,6 +111,25 @@ private:
     void collectXp() { map_.addXp(town_.takeXp()); }
     int random(int n);
 
+    struct Body { int id; Point pos; };
+    bool available(int id) const;
+    bool freeOutside(int id, Point to) const;
+    bool clearFloor(Point to, int ignore = -1, int partner = -1) const;
+    bool busy(int id) const;
+    void stopEncounter(int id);
+    void invite(int id, Point to);
+    void conversations();
+    bool approach(int id, int other, Point to, Point& first, Point& second) const;
+    std::vector<Encounter> encounters_;
+    void interruptVisit(int id);
+    void settle(int id, Point to);
+    void restoreOrigin(int id);
+    int restoredCell_ = -1;
+
+    int lifted_ = -1, liftRoom_ = kNoObject;
+    int floorRoom_ = kNoObject;
+    std::string floor_;
+    std::vector<Body> bodies_;
     Map map_;
     Town town_;
     std::vector<Walker> walkers_;

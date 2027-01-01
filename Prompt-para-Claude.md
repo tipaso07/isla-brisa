@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: fase 4 (visitas) implementada, con las cuatro correcciones de QA pendientes de una segunda prueba en la laptop. Después: [fase 4.1, levantar y reunir vecinos](#fase-41).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. La 4.1 está planificada, no implementada. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
+**Punto de corte: [fase 4.1, levantar y reunir vecinos](#fase-41) implementada. Falta la revisión en la laptop de las fases 4 y 4.1.** Primero repite los cuatro casos de QA de la fase 4 y después la lista de la 4.1. No avances a la 5 hasta revisar los resultados con el jugador. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -14,7 +14,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 2. Isla | Isla inicial con tres casas, tienda y plaza protegida. Cámara, costa, mar animado y zoom sin botones permanentes. | Comprobar con los PNG locales la costa al crecer, las puertas y los árboles. |
 | 3. Interfaz | Menú Guardar / Lápiz / Retrato, carrusel, editor de vecinos, ficha con Regalar y Acciones, editor de isla por categorías con vista previa, mover y deshacer. Teclado en pantalla y controles web. | Las dos comprobaciones de hardware de la lista siguiente. |
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
-| 4.1. Mover vecinos | Ya existen selección, cámara, rutas y encuentros. Falta poder levantar y colocar al vecino. | Distinguir toque, arrastre y pulsación larga; validar la caída y provocar un encuentro sin duplicar recompensas. |
+| 4.1. Mover vecinos | Pulsación larga, colocación segura y encuentros por turnos en la isla y en interiores. | Probar en el HTML recompilado los gestos, la cámara, las colisiones y la continuidad tras F5. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 
 ### Fase 3: estado de las tres tareas finales
@@ -23,7 +23,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 2. **Pendiente hasta tener el ESP32-S3: pantalla.** Revisar todas las pantallas a 480 × 320 con los gráficos locales. Probar nombres largos y listas de varias páginas. Comprobar que los textos, botones y zonas táctiles quepan y no se superpongan.
 3. **Pendiente hasta tener el ESP32-S3: controles.** Hacer un recorrido solo con la pantalla táctil y repetirlo solo con el mando físico: crear vecinos, recorrer la isla, visitar, editar un vecino, construir, guardar y volver a cargar. Probar Select tras cambiar de vecino con L1/R1, volver con B y reconectar el mando.
 
-**Antes de la 4.1:** repite los cuatro casos de Skydive con el HTML recompilado desde `main`. Anota el commit y el resultado. No des por aprobada la fase 4 solo por las pruebas automáticas.
+**Antes de aprobar las fases 4 y 4.1:** repite los cuatro casos de Skydive con el HTML recompilado desde `main`. Anota el commit y el resultado. No des por aprobada la fase 4 solo por las pruebas automáticas.
 
 - **001.** Con Arroz ×1 sobre Sopa ×1, haz doble clic en Arroz en Regalar → Comida. Solo se entrega Arroz. Repite en Acciones → Comida con dos platos del vecino: debe servir solo el primero. Comprueba el inventario tras F5.
 - **002.** Guarda a un vecino solo, caminando o quieto junto a un mueble, recarga y vuelve a entrar enseguida. Debe continuar desde el último guardado, no desde el tapete. La posición se guarda en la web, sin cambiar el formato del núcleo. Una partida antigua o una simulación que avanzó horas sin conexión no reutiliza esas posiciones.
@@ -147,7 +147,11 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 <a id="fase-41"></a>
 ## 4.1. Levantar, mover y reunir vecinos
 
-**Pendiente de implementar.** Cuando te pida ejecutar la 4.1, completa los tres apartados en orden. Prueba cada uno antes de pasar al siguiente. Quiero poder reunir a dos vecinos sin abrir un menú. Por ejemplo, veo a Julia caminando por la plaza, la levanto, la llevo junto a Leo y la suelto. Si ambos están disponibles, se acercan, se miran, hablan por turnos y después siguen con su día. El jugador facilita el encuentro; no decide si se harán amigos.
+**4.1a, 4.1b y 4.1c implementadas, en espera de prueba jugable.** Mantén pulsado durante 450 ms con dedo, ratón, Enter o A. Suelta para colocar. Esc o B cancela. El guardado v12 conserva los encuentros en curso y lee las versiones 6 a 11; no guarda un traslado a medias.
+
+**Verificación:** pasaron 64 pruebas de JavaScript, cuatro suites nativas de C++ y dos pruebas de Python. En una prueba local del puente compilado de forma nativa, la interfaz leyó 12 estados consecutivos con recargas entre turnos sin reiniciar el saludo ni repetir el aumento del vínculo. Falta compilar y jugar el HTML con los gráficos locales: Zig falló al renombrar archivos de caché en Windows. Antes de probar, ejecuta `python web/build.py` y abre el nuevo `web/dist/isla.html`. Recargar el HTML anterior no incorpora los cambios de C++.
+
+**Objetivo de la fase.** Quiero poder reunir a dos vecinos sin abrir un menú. Por ejemplo, veo a Julia caminando por la plaza, la levanto, la llevo junto a Leo y la suelto. Si ambos están disponibles, se acercan, se miran, hablan por turnos y después siguen con su día. El jugador facilita el encuentro; no decide si se harán amigos.
 
 ### 4.1a. Levantar y mover sin confundir los controles
 

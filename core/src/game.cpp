@@ -1,4 +1,5 @@
 #include "isla/game.hpp"
+#include <cstdlib>
 
 namespace isla {
 
@@ -149,7 +150,242 @@ void Game::decide(int id) {
     map_.findPath(w.actor.pos, near, w.path);
 }
 
+// The hand is never part of a save. The actor stays at a valid world
+// position and does not consume its route while the other walkers advance.
+bool Game::available(int id) const {
+    return id >= 0 && id < town_.size() && !town_.character(id).away &&
+           town_.want(id) != Want::Rest;
+}
+
+void Game::interruptVisit(int id) {
+    for (int i = 0; i < town_.size(); ++i) {
+        Visit& v = walkers_[i].visit;
+        if (v.host == id || (i == id && v.host >= 0))
+            v = {-1, kEnd, false}; // don't replay the greeting or its award
+    }
+}
+
+bool Game::lift(int id) {
+    if (lifted_ >= 0 || !available(id)) return false;
+    const int room = actor(id).inside;
+    if (room != kNoObject && (!object(room) || floorRoom_ != room)) return false;
+    stopEncounter(id);
+    interruptVisit(id);
+    lifted_ = id;
+    liftRoom_ = room;
+    return true;
+}
+
+void Game::roomFloor(int room, const std::string& mask) {
+    floorRoom_ = kNoObject;
+    bodies_.clear();
+    if (mask.size() != kRoomCols*kRoomRows || !object(room)) return;
+    floorRoom_ = room;
+    floor_ = mask;
+}
+
+void Game::roomBody(int id, Point p) {
+    if (id < 0 || id >= town_.size()) return;
+    for (Body& b : bodies_) if (b.id == id) { b.pos=p; return; }
+    bodies_.push_back({id,p});
+}
+
+bool Game::clearFloor(Point to, int ignore, int partner) const {
+    if (to.x < 0 || to.y < 0 || to.x > 448 || to.y > 288 ||
+        to.x % kStride || to.y % kStride || floorRoom_ == kNoObject ||
+        floor_[to.y/kStride*kRoomCols+to.x/kStride] != '1') return false;
+    // Leave the entrance mat unobstructed, even by a partial footprint.
+    if (to.x < 272 && to.x+32 > 208 && to.y+32 > 272) return false;
+    for (const Body& b : bodies_) {
+        if (b.id != ignore && b.id != partner && (actor(b.id).inside == floorRoom_ || actor(b.id).inside == kNoObject) &&
+            to.x < b.pos.x+32 && to.x+32 > b.pos.x && to.y < b.pos.y+32 && to.y+32 > b.pos.y)
+            return false;
+    }
+    return true;
+}
+
+bool Game::freeOutside(int id, Point to) const {
+    if (!map_.walkable(to)) return false;
+    for (const auto& o : map_.objects())
+        if (info(o.kind).hasDoor && Map::door(o) == to) return false;
+    for (int i=0; i<town_.size(); ++i)
+        if (i != id && actor(i).inside == kNoObject && !town_.character(i).away &&
+            actor(i).pos == to) return false;
+    return true;
+}
+
+bool Game::canDrop(int id, Point to) const {
+    if (id < 0 || id != lifted_ || !available(id) || actor(id).inside != liftRoom_) return false;
+    if (liftRoom_ != kNoObject) return floorRoom_ == liftRoom_ && clearFloor(to,id);
+    if (!freeOutside(id,to)) return false;
+    std::vector<Point> path;
+    return map_.findPath(to,actor(id).pos,path);
+}
+
+void Game::settle(int id, Point to) {
+    Walker& w = walkers_[id];
+    w.path.clear();
+    w.goal = kNoObject;
+    if (w.actor.inside == kNoObject) {
+        w.actor.pos = to;
+        w.outside = 4;
+        w.wait = 2;
+    } else if (w.wait < 4) w.wait = 4;
+}
+
+bool Game::drop(int id, Point to, bool commit) {
+    if (id < 0 || lifted_ != id) return false;
+    const bool valid = commit && canDrop(id,to);
+    lifted_ = -1;
+    restoredCell_ = -1;
+    if (valid) {
+        settle(id,to);
+        invite(id,to);
+    }
+    else if (available(id) && actor(id).inside==liftRoom_) restoreOrigin(id);
+    return valid;
+}
+
+// A departing visitor or another walker may now occupy the original body.
+// Only resolve a genuine overlap; a normal cancel keeps the fractional step.
+void Game::restoreOrigin(int id) {
+    const bool outside=liftRoom_==kNoObject;
+    Point from=actor(id).pos;
+    if (outside) {
+        bool occupied=false;
+        for (int i=0;i<town_.size();++i)
+            if (i!=id && actor(i).inside==kNoObject && !town_.character(i).away &&
+                actor(i).pos==from) occupied=true;
+        if (!occupied) return;
+    } else {
+        if (floorRoom_!=liftRoom_) return;
+        bool found=false, occupied=false;
+        for (const auto& b : bodies_) if (b.id==id) { found=true; from=b.pos; }
+        if (!found) return;
+        for (const auto& b : bodies_) if (b.id!=id && std::abs(from.x-b.pos.x)<32 &&
+                std::abs(from.y-b.pos.y)<32) occupied=true;
+        if (!occupied) return;
+    }
+    int best=1000000;
+    Point safe=from;
+    const int stride=outside ? 1 : kStride;
+    const int w=outside ? map_.width() : kRoomCols, h=outside ? map_.height() : kRoomRows;
+    std::vector<Point> route;
+    for (int y=0; y<h; ++y) for (int x=0; x<w; ++x) {
+        Point q{x*stride,y*stride};
+        const int d=std::abs(q.x-from.x)+std::abs(q.y-from.y);
+        if (d>=best) continue;
+        if (outside ? freeOutside(id,q) && map_.findPath(from,q,route) : clearFloor(q,id)) {
+            safe=q; best=d;
+        }
+    }
+    if (best==1000000) return;
+    settle(id,safe);
+    if (!outside) restoredCell_=safe.y/kStride*kRoomCols+safe.x/kStride;
+}
+
+const Game::Encounter* Game::encounter(int id) const {
+    for (const auto& e : encounters_)
+        if (e.first == id || e.second == id) return &e;
+    return nullptr;
+}
+
+bool Game::busy(int id) const {
+    if (lifted_ == id || encounter(id)) return true;
+    for (int i=0; i<town_.size(); ++i)
+        if (visit(i).host == id || (i == id && visit(i).host >= 0)) return true;
+    return false;
+}
+
+void Game::stopEncounter(int id) {
+    for (auto it=encounters_.begin(); it!=encounters_.end(); ++it) {
+        if (it->first==id || it->second==id) { encounters_.erase(it); return; }
+    }
+}
+
+// Meet within two real steps, not through a wall. Keep the dropped actor
+// at the chosen floor tile and let the other one take the last step.
+bool Game::approach(int id, int other, Point to, Point& first, Point& second) const {
+    first = to;
+    if (actor(id).inside == kNoObject) {
+        second = actor(other).pos;
+        const int dx=second.x-to.x, dy=second.y-to.y;
+        const int distance=std::abs(dx)+std::abs(dy);
+        if (distance==1) return true;
+        if (distance!=2) return false;
+        for (const Point via : {Point{to.x+(dx>0)-(dx<0),to.y},Point{to.x,to.y+(dy>0)-(dy<0)}}) {
+            if (!(via==to) && freeOutside(id,via)) {
+                first=via;
+                return true;
+            }
+        }
+        return false;
+    }
+    // The other actor may be interpolating between two cells. Prefer a
+    // straight line, no longer than two footprints, to a clear facing pose.
+    for (const Body& b : bodies_) {
+        if (b.id != other) continue;
+        const int dx=b.pos.x-to.x, dy=b.pos.y-to.y;
+        if (std::abs(dx)+std::abs(dy)>64) return false;
+        const int sx=(dx>0)-(dx<0), sy=(dy>0)-(dy<0);
+        for (const Point dir : {Point{sx,0}, Point{0,sy}}) {
+            if (!dir.x && !dir.y) continue;
+            // Check the whole gap, not just the two actors' final positions.
+            bool clear=true;
+            for (int d=kStride; d<=40; d+=kStride) {
+                second = {to.x+dir.x*d,to.y+dir.y*d};
+                if (!clearFloor(second,id,other)) { clear=false; break; }
+            }
+            if (!clear) continue;
+            Point p = second;
+            // Check both legs up to the other person's current cell.
+            const Point end{((b.pos.x+4)/8)*8,((b.pos.y+4)/8)*8};
+            for (int k=0; k<8 && !(p==end); ++k) {
+                if (p.x!=end.x) p.x += p.x < end.x ? kStride : -kStride;
+                else p.y += p.y < end.y ? kStride : -kStride;
+                if (!clearFloor(p,id,other)) break;
+            }
+            if (p==end && clearFloor(end,id,other)) return true;
+        }
+    }
+    return false;
+}
+
+void Game::invite(int id, Point to) {
+    if (!available(id) || busy(id)) return;
+    for (int j=0; j<town_.size(); ++j) {
+        if (j==id || !available(j) || busy(j) || actor(j).inside!=actor(id).inside) continue;
+        Point first, second;
+        if (!approach(id,j,to,first,second)) continue;
+        settle(j,actor(j).pos);
+        encounters_.push_back({id,j,0,first,second});
+        return;
+    }
+}
+
+void Game::conversations() {
+    for (auto it=encounters_.begin(); it!=encounters_.end();) {
+        Encounter& e=*it;
+        const int a=e.first,b=e.second;
+        if (!available(a) || !available(b) || actor(a).inside!=actor(b).inside ||
+            ++e.elapsed >= kGoodbye) {
+            it=encounters_.erase(it);
+            continue;
+        }
+        if (e.elapsed==1 && actor(a).inside==kNoObject) {
+            if (!freeOutside(a,e.left)) { it=encounters_.erase(it); continue; }
+            walkers_[a].actor.pos=e.left;
+        }
+        // A previous chat today can still get a greeting, but never another
+        // player-triggered reward. Town owns arguments, bonds and daily limits.
+        if (e.elapsed==kGather && town_.pair(a,b).chatsToday==0)
+            e.chatted=town_.chat(a,b);
+        ++it;
+    }
+}
+
 void Game::move(int id) {
+    if (lifted_ == id || encounter(id)) return;
     Walker& w = walkers_[id];
     if (town_.character(id).away) return;
     if (w.actor.inside != kNoObject) {
@@ -184,6 +420,10 @@ void Game::move(int id) {
     if (w.path.empty()) decide(id);
     if (w.path.empty()) return;
     const Point next = w.path.front();
+    if (lifted_ >= 0 && liftRoom_ == kNoObject && next == actor(lifted_).pos) return;
+    for (const auto& e : encounters_)
+        if (actor(e.first).inside==kNoObject &&
+            (next==e.left || next==e.right || next==actor(e.first).pos)) return;
     if (!map_.walkable(next)) {
         w.path.clear();
         w.goal = kNoObject;
@@ -199,7 +439,7 @@ void Game::meetings() {
         Walker& w = walkers_[guest];
         Visit& v = w.visit;
         const int room = w.actor.inside;
-        if (room == kNoObject || room == w.home || v.elapsed == kEnd) continue;
+        if (guest == lifted_ || encounter(guest) || room == kNoObject || room == w.home || v.elapsed == kEnd) continue;
         const Object* o = object(room);
         if (!o || o->kind != Kind::House) continue;
         if (v.host < 0) {
@@ -210,7 +450,7 @@ void Game::meetings() {
             if (busy) continue;
             for (int i = 0; i < count; ++i) {
                 Walker& host = walkers_[i];
-                if (host.home != room || host.actor.inside != room) continue;
+                if (i == lifted_ || encounter(i) || host.home != room || host.actor.inside != room) continue;
                 v.host = i;
                 if (w.wait < kEnd + 3) w.wait = kEnd + 3;
                 if (host.wait < kEnd + 3) host.wait = kEnd + 3;
@@ -249,11 +489,15 @@ void Game::step() {
         }
     }
     const int count = static_cast<int>(walkers_.size());
+    if (lifted_ >= 0 && !available(lifted_)) lifted_ = -1;
+    conversations();
     for (int i = 0; i < count; ++i) move(i);
     sendVisitorsOut();
+    if (lifted_ >= 0 && actor(lifted_).inside != liftRoom_) lifted_ = -1;
     meetings();
     for (int a = 0; a < count; ++a) {
         for (int b = a + 1; b < count; ++b) {
+            if (a == lifted_ || b == lifted_ || encounter(a) || encounter(b)) continue;
             const Actor& x = walkers_[a].actor;
             const Actor& y = walkers_[b].actor;
             if (x.inside != kNoObject || y.inside != kNoObject) {
@@ -329,6 +573,8 @@ bool Game::solveWorry(int id) { return after(town_.solveWorry(id)); }
 bool Game::reconcile(int a, int b) { return after(town_.reconcile(a, b)); }
 bool Game::travel(int id) {
     if (!town_.travel(id)) return false;
+    if (id == lifted_) lifted_ = -1;
+    stopEncounter(id);
     Walker& w = walkers_[id];
     if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
     w.actor.inside = kNoObject;
@@ -343,7 +589,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(11); // learned recipes and live house visits
+    out.put(12); // resident encounters; held actors always save at their origin
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -362,14 +608,21 @@ std::string Game::save() const {
         out.put(w.visit.elapsed);
         out.put(w.visit.chatted);
     }
-    out.put(11);
+    out.put(static_cast<int>(encounters_.size()));
+    for (const auto& e : encounters_) {
+        out.put(e.first); out.put(e.second); out.put(e.elapsed); out.put(e.chatted);
+        out.put(e.left.x); out.put(e.left.y); out.put(e.right.x); out.put(e.right.y);
+    }
+    out.put(12);
     return out.data;
 }
 
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    const int version = static_cast<int>(in.get(6, 11));
+    next.lifted_ = -1;
+    next.encounters_.clear();
+    const int version = static_cast<int>(in.get(6, 12));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
@@ -397,9 +650,38 @@ bool Game::load(const std::string& data) {
                     host.actor.inside != w.actor.inside) return false;
             } else if (v.elapsed != 0 && v.elapsed != kEnd) return false;
         }
-        if (in.get(11, 11) != 11) return false;
+        next.encounters_.clear();
+        if (version>=12) {
+            const int n=static_cast<int>(in.get(0,next.town_.size()/2));
+            for (int j=0; j<n; ++j) {
+                const int maxId=next.town_.size()-1;
+                Encounter e{};
+                e.first=static_cast<int>(in.get(0,maxId));
+                e.second=static_cast<int>(in.get(0,maxId));
+                e.elapsed=static_cast<int>(in.get(0,kGoodbye-1));
+                e.chatted=in.get(0,1)!=0;
+                if (!in.ok() || e.first==e.second || (e.chatted && e.elapsed<kGather) ||
+                    next.busy(e.first) || next.busy(e.second)) return false;
+                const int room=next.actor(e.first).inside;
+                if (room!=next.actor(e.second).inside) return false;
+                for (Point* p : {&e.left,&e.right}) {
+                    p->x=static_cast<int>(in.get(0,448));
+                    p->y=static_cast<int>(in.get(0,288));
+                    if (room==kNoObject ? !next.map_.walkable(*p) : (p->x%8 || p->y%8)) return false;
+                }
+                const int gap=std::abs(e.left.x-e.right.x)+std::abs(e.left.y-e.right.y);
+                if (gap!=(room==kNoObject ? 1 : 40) || (room==kNoObject &&
+                    (!(next.actor(e.second).pos==e.right) ||
+                     (e.elapsed && !(next.actor(e.first).pos==e.left))))) return false;
+                next.encounters_.push_back(e);
+            }
+        }
+        if (in.get(version,version)!=version) return false;
     }
     if (!in.ok() || !in.done()) return false;
+    next.restoredCell_ = -1;
+    next.floorRoom_ = kNoObject;
+    next.bodies_.clear();
     *this = next;
     return true;
 }

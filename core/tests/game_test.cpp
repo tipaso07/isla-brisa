@@ -46,6 +46,7 @@ static void belongings() {
     CHECK(restored.town().reaction(1,kFoodCount) == town.reaction(1,kFoodCount));
     // Remove the v11 recipe scores, walker clocks and end marker.
     auto v10 = saved;
+    v10.erase(v10.rfind(' ', v10.size()-2)+1); // v12 marker (no active encounters)
     for (int n = 0; n < (4 + static_cast<int>(town.recipes().size())) * town.size() + 1; ++n)
         v10.erase(v10.rfind(' ', v10.size() - 2) + 1);
     v10.replace(0,2,"10");
@@ -302,7 +303,143 @@ static void unobservedVisits() {
     CHECK(2*outside > daytime && greeted>0 && finished>=greeted && interrupted);
 }
 
+static void indoorPlacement() {
+    Game g(71);
+    g.addCharacter({"Sol"}); g.addCharacter({"Leo"});
+    int i=-1;
+    for(int t=0;t<700 && i<0;++t) {
+        g.tick();
+        for(int j=0;j<2;++j) if(g.actor(j).inside>=0) i=j;
+    }
+    CHECK(i>=0);
+    if(i<0) return;
+    const int room=g.actor(i).inside;
+    CHECK(!g.lift(i)); // no geometry yet
+    std::string mask(Game::kRoomCols*Game::kRoomRows,'1');
+    mask[10*Game::kRoomCols+10]='0';
+    g.roomFloor(room,mask);
+    CHECK(g.lift(i));
+    CHECK(!g.canDrop(i,{80,80}) && !g.canDrop(i,{224,272}));
+    CHECK(!g.canDrop(i,{128,257}) && !g.canDrop(i,{456,104}));
+    CHECK(g.canDrop(i,{160,160}));
+    g.roomBody(1-i,{183,160});
+    CHECK(!g.canDrop(i,{160,160}));
+    CHECK(!g.drop(i,{160,160},true) && g.actor(i).inside==room);
+    CHECK(g.lift(i) && g.drop(i,{96,160},true) && g.actor(i).inside==room);
+    CHECK(g.lift(i));
+    g.roomBody(i,{96,160});
+    g.roomBody(1-i,{96,160}); // occupied while the character was held
+    CHECK(!g.drop(i,{80,80},true) && g.restoredCell()>=0);
+    const Point fallback{g.restoredCell()%Game::kRoomCols*8,g.restoredCell()/Game::kRoomCols*8};
+    CHECK(g.lift(i) && g.canDrop(i,fallback) && !g.drop(i,fallback,false));
+}
+
+static void roomEncounters() {
+    // Wait for a real visit. A new manual meeting must not replay the host's greeting.
+    Game g(71);
+    g.addCharacter({"Nina"}); g.addCharacter({"Leo"}); g.addCharacter({"Sol"});
+    int guest=-1;
+    for (int n=0; n<4000 && guest<0; ++n) {
+        g.tick();
+        for(int i=0;i<3;++i) if(g.visit(i).host>=0) guest=i;
+    }
+    CHECK(guest>=0);
+    if (guest<0) return;
+    const int host=g.visit(guest).host, room=g.actor(guest).inside;
+    std::string mask(Game::kRoomCols*Game::kRoomRows,'1');
+    for(int j=0;j<Game::kRoomRows;++j) mask[j*Game::kRoomCols+24]='0';
+    g.roomFloor(room,mask);
+    g.roomBody(host,{208,160});
+    CHECK(g.lift(guest) && g.drop(guest,{160,160},true));
+    CHECK(!g.encounter(host)); // 48 pixels apart but a wall in between
+    CHECK(g.visit(guest).host<0);
+    mask.assign(mask.size(),'1');
+    g.roomFloor(room,mask);
+    g.roomBody(host,{208,160});
+    CHECK(g.lift(guest) && g.drop(guest,{160,160},true));
+    CHECK(g.encounter(host)!=nullptr && g.encounter(guest)!=nullptr);
+    Game copy;
+    for(int j=0;j<Game::kGoodbye; ++j) {
+        CHECK(copy.load(g.save()) && copy.save()==g.save());
+        copy.tick(); g.tick();
+        const auto* a=g.encounter(host);
+        const auto* b=copy.encounter(host);
+        CHECK((!a && !b) || (a && b && a->elapsed==b->elapsed && a->chatted==b->chatted));
+        CHECK(g.town().friendship(host,guest)==copy.town().friendship(host,guest));
+        CHECK(g.map().xp()==copy.map().xp());
+    }
+    CHECK(!g.encounter(host) && !g.encounter(guest) && g.visit(guest).host<0);
+}
+
+static void arrangedMeetings() {
+    for (int seed=1; seed<=8; ++seed) {
+        Game g(seed);
+        g.addCharacter({"Ana"}); g.addCharacter({"Rafa"}); g.addCharacter({"Isa"});
+        CHECK(g.lift(0));
+        Point p=g.actor(1).pos;
+        Point at{p.x,p.y+1};
+        if (!g.canDrop(0,at)) at={p.x-1,p.y};
+        CHECK(g.drop(0,at,true));
+        CHECK(g.encounter(0) && g.encounter(0)==g.encounter(1));
+        const int start=g.map().xp();
+        for(int k=0; k<Game::kGoodbye; ++k) {
+            if(k==2) {
+                CHECK(g.lift(2));
+                CHECK(!g.drop(2,g.actor(0).pos,true));
+                CHECK(!g.encounter(2) && g.encounter(1));
+            }
+            g.tick();
+            Game copy;
+            CHECK(copy.load(g.save()) && copy.save()==g.save());
+            g=copy;
+            CHECK(!(g.actor(0).pos==g.actor(1).pos));
+            if (k < Game::kGather-1) CHECK(g.map().xp()==start);
+        }
+        CHECK(!g.encounter(0) && !g.encounter(1) && g.map().xp()>start);
+        // Isolate the pair's XP from ordinary, unrelated chats.
+        CHECK(g.travel(2));
+        const int xp=g.map().xp(), bond=g.town().friendship(0,1);
+        for (int k=0; k<2; ++k) {
+            CHECK(g.lift(0) && g.drop(0,at,true));
+            for (int j=0; j<Game::kGoodbye; ++j) g.tick();
+        }
+        CHECK(g.map().xp()==xp && g.town().friendship(0,1)==bond);
+        for (int k=0; k<12; ++k) g.tick();
+        CHECK(!(g.actor(0).pos==at) || g.actor(0).inside>=0);
+    }
+}
+
+static void placement() {
+    Game g(31);
+    g.addCharacter({"Nina"}); g.addCharacter({"Mateo"});
+    const Point from=g.actor(0).pos;
+    CHECK(!g.lift(-1) && g.lift(0) && !g.lift(1));
+    CHECK(!g.canDrop(0,{-1,0}) && !g.canDrop(0,g.actor(1).pos));
+    for (const auto& o : g.map().objects()) {
+        if (info(o.kind).hasDoor) CHECK(!g.canDrop(0,Map::door(o)));
+    }
+    for (int j=0; j<6; ++j) g.tick();
+    CHECK(g.actor(0).pos == from && g.lifted()==0);
+    Game copy;
+    CHECK(copy.load(g.save()) && copy.lifted()==-1 && copy.actor(0).pos==from);
+    CHECK(!g.drop(0, {-1,-1},true) && g.lifted()==-1);
+    CHECK(g.lift(0));
+    Point target{6,6};
+    if (!g.canDrop(0,target)) target={8,8};
+    CHECK(g.canDrop(0,target) && g.drop(0,target,true));
+    CHECK(g.actor(0).pos==target && !g.drop(0,from,true));
+    CHECK(copy.load(g.save()) && copy.actor(0).pos==target);
+    CHECK(g.lift(0) && !g.drop(0,from,false) && g.actor(0).pos==target);
+    CHECK(g.lift(0));
+    g.catchUp(15);
+    CHECK(g.lifted()==-1 && !g.drop(0,target,true));
+}
+
 int main() {
+    placement();
+    indoorPlacement();
+    arrangedMeetings();
+    roomEncounters();
     firstBite();
     unobservedVisits();
     birthdaysAndTastes();

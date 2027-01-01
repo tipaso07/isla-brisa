@@ -353,6 +353,7 @@ function clampCam() {
   cam = { x: snap(fit(cam.x, state.w, viewW())), y: snap(fit(cam.y, state.h, viewH())) };
 }
 function setZoom(step, focus = {x: WIDTH / 2, y: HEIGHT / 2}) {
+  if (lift) return;
   if (inside >= 0) return;
   const stops = zoomStops();
   const next = stops[Math.max(0, Math.min(stops.length - 1, stops.indexOf(zoom) + step))];
@@ -554,6 +555,7 @@ function stepRoom(room,kind,people,dt) {
   const role = i => i===host ? 0 : i===guest.i ? 1 : 2;
   if (guest) people.sort((a,b)=>role(a.i)-role(b.i));
   for (const { p, i } of people) {
+    if (lift?.up && lift.i===i) continue;
     let a = indoor.get(i);
     if (!a || a.room !== room) {
       // A group arriving in one tick shares a door, not the same sprite position.
@@ -577,6 +579,27 @@ function stepRoom(room,kind,people,dt) {
       if (!walkIndoor(a, layout.exit, 145 * dt)) indoor.delete(i);
       continue;
     }
+    if (p.encounter) {
+      const e=p.encounter, other=state.people[e.peer]?.encounter;
+      if (other && other.peer===i) {
+        // C++ selected both positions. Walk along the normal furniture routes;
+        // a reload mid-approach continues from the stored fractional step.
+        const goal=e.y/ROOM_STEP*ROOM_COLS+e.x/ROOM_STEP;
+        if (layout.exit[goal]>=0) {
+          if (a.goal!==goal) { a.goal=goal; a.route=layout.stepsTo(goal); }
+          const occupied=cell=>people.some(o=>{
+            const b=indoor.get(o.i);
+            return o.i!==i && b?.room===room &&
+              Math.abs(roomX(cell)-b.x)<T && Math.abs(roomY(cell)-b.y)<T;
+          });
+          a.moving=walkIndoor(a,a.route,88*dt,occupied);
+          if (!a.moving) a.facing=facePeer(e.x,e.y,other.x,other.y);
+          a.spot=-1; a.rest=0;
+          continue;
+        }
+      }
+    }
+    a.goal=a.route=null;
     if (guest && layout.meeting[role(i)]!=null) {
       const side = a.yielding && layout.meeting[3]!=null ? 3 : role(i);
       const other = side ? host : guest.i;
@@ -609,6 +632,7 @@ function stepRoom(room,kind,people,dt) {
       continue;
     }
     if (!a.moving) a.rest = Math.max(0, a.rest - dt);
+    if (a.spot<0 && a.rest>0) continue; // a short landing pause
     if (a.spot < 0 || (!a.moving && !a.rest)) {
       const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
       const free = layout.spots.map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot &&
@@ -639,8 +663,26 @@ function greeting(i) {
   if (pair?.bond===5) return speaker ? '¡Aquí estoy!' : '¡Te extrañé!';
   return speaker ? '¡Ya llegué!' : '¡Qué gusto verte!';
 }
+function facePeer(x,y,ox,oy) {
+  return Math.abs(x-ox)>Math.abs(y-oy) ? (x<ox?'right':'left') : (y<oy?'down':'up');
+}
+// Turn, relationship and reaction all come from the same simulation snapshot.
+function encounterText(i) {
+  const e=state.people[i].encounter;
+  if (!e?.phase || (e.phase===1 ? 0 : 1)!==e.side) return '';
+  const rel=state.pairs.find(p=>(p.a===i && p.b===e.peer) || (p.b===i && p.a===e.peer));
+  if (rel?.fight) return e.side ? 'Otro día…' : '¿Podemos hablar?';
+  if (state.people[i].worried || state.people[i].happiness<36)
+    return e.side ? 'Gracias por venir.' : '¿Me acompañas?';
+  if (rel?.bond>=4) return e.side ? '¡Justo pensaba en ti!' : '¡Qué alegría verte!';
+  return e.side ? '¡Qué gusto!' : '¡Hola!';
+}
 function indoorThought(p, i, kind) {
   const a = indoor.get(i);
+  if (p.encounter) {
+    const other=indoor.get(p.encounter.peer);
+    return !a.moving && other && !other.moving ? encounterText(i) : '';
+  }
   if (a.moving || (a.spot<0 && !a.greeting)) return '';
   if (night() && kind === 2) return 'Zzz…';
   if (a.greeting) return greeting(i);
@@ -701,7 +743,7 @@ function drawRoom(house) {
   drawMat();
   const people = occupants(inside);
   liveIndoors(kind, people);
-  const visible = people.filter(({ i }) => indoor.get(i)?.room === inside);
+  const visible = people.filter(({ i }) => (!lift?.up || lift.i!==i) && indoor.get(i)?.room === inside);
   visible.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
     const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
     if (a.leaving) {
@@ -710,10 +752,10 @@ function drawRoom(house) {
       return;
     }
     const line = indoorThought(p, i, kind);
-    if (line && a.greeting && line !== a.line) a.nodAt = pausedAt ?? performance.now();
+    if (line && (a.greeting || p.encounter) && line !== a.line) a.nodAt = pausedAt ?? performance.now();
     a.line = line;
     // A small nod on the speaking turn; no animation clock while paused.
-    const nod = a.greeting && a.line && (pausedAt ?? performance.now()) - a.nodAt < 240;
+    const nod = (a.greeting || p.encounter) && a.line && (pausedAt ?? performance.now()) - a.nodAt < 240;
     paintPerson(i, x, y + (nod ? 2 : 0), a.facing, a.moving);
   });
   // Drawn after everyone, so nobody stands on top of the words.
@@ -736,6 +778,12 @@ function personAt(x, y) {
 }
 
 function draw() {
+  checkLift();
+  if (lift?.up && inside < 0 && lift.source==='pointer') scrollCarry(lift);
+  drawScene();
+  paintCarry();
+}
+function drawScene() {
   visiblePeople.length = 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
@@ -752,14 +800,22 @@ function draw() {
       ground(tx, ty, (tx - cam.x) * T, (ty - cam.y) * T);
   const t = Math.max(0, Math.min(1, ((pausedAt ?? performance.now()) - tickedAt) / STEP));
   state.objects.map(o => ({ y: o[3] + itemOf(o[1])[5], paint: () => building(o) }))
-    .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => !e.p.away && (e.p.inside < 0 || atDoor(e.i))).map(({ p, i, m }) => {
+    .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => (!lift?.up || lift.i !== e.i) && !e.p.away && (e.p.inside < 0 || atDoor(e.i))).map(({ p, i, m }) => {
       if (atDoor(i)) {
         const x = (p.x - cam.x) * T;
         const y = (p.y - cam.y) * T - Math.round(22 * Math.max(0, t - 0.23) / 0.55);
         return { y: p.y + 1, paint: () => sprite(p, x, y, 'up', t > 0.23) };
       }
       const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
-      return { y: y + 1.01, paint: () => paintPerson(i, (x - cam.x) * T, (y - cam.y) * T, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
+      const other = p.encounter && state.people[p.encounter.peer];
+      const facing = other ? facePeer(x,y,other.x,other.y) : m.facing;
+      const line = other && encounterText(i);
+      const nod = line && ((pausedAt ?? performance.now()) - tickedAt < 180) ? 2 : 0;
+      return { y: y + 1.01, paint: () => {
+        const left=(x-cam.x)*T, top=(y-cam.y)*T+nod;
+        paintPerson(i,left,top,facing,t < 1 && (m.fromX !== p.x || m.fromY !== p.y));
+        if (line) speech(line,left+16,top-34);
+      }};
     }))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
   if (mode === 'mirar') balloons().forEach(b => bubble(b.x, b.y, b.p));
@@ -796,6 +852,8 @@ function goTo(i) {
 // The corner has one place: the three buttons, or the tray that replaces them.
 let toolsOpen = false, tray = null, category = null, listShown = '';
 function show(open, what = null, group = null) {
+  if (open) cancelLift();
+  if (open) cancelLift();
   mapControl = false;
   resetPlan(); mode = 'mirar';
   toolsOpen = open; tray = what; category = group;
@@ -1627,35 +1685,206 @@ function tap(tx, ty, px, py) {
   renderView();
 }
 const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * WIDTH / r.width, y: (e.clientY - r.top) * HEIGHT / r.height }; };
+// Capture the painted actor, not the destination of its current walk.
+let lift = null;
+const LONG_PRESS = 450, SLOP = 24;
+const scaleAt = () => inside < 0 ? zoom : 2;
+const hitAt = p => personAt(p.x/scaleAt(),p.y/scaleAt());
+function canLift() {
+  return state && mode === 'mirar' && !toolsOpen && !zone() && !plan && !origin;
+}
+function pressResident(source, p, id = null) {
+  if (lift || !canLift()) return false;
+  const i = hitAt(p);
+  if (i < 0 || state.people[i]?.inside!==inside || state.people[i].away) return false;
+  lastGround = null;
+  lift = {i,source,id,room:inside,p:{...p},at:performance.now(),up:false};
+  return true;
+}
+function cancelLift() {
+  if (!lift) return;
+  const a = lift;
+  lift = drag = lastGround = null;
+  if (a.up) {
+    pointCursor(a.source !== 'pointer');
+    endCarry(a,false);
+  }
+}
+function checkLift() {
+  const a = lift;
+  if (!a) return;
+  const p = state.people[a.i];
+  if (!canLift() || inside !== a.room || !p || p.away || p.inside !== a.room) return cancelLift();
+  if (a.up || performance.now()-a.at < LONG_PRESS) return;
+  if (a.room>=0 && indoor.get(a.i)?.leaving) return cancelLift();
+  if (hitAt(a.p)!==a.i || !beginCarry(a)) return cancelLift();
+  a.up = true;
+  a.raisedAt = a.scrollAt = performance.now();
+  drag = null;
+  pointCursor(false);
+}
+function releaseLift(source) {
+  if (lift?.source !== source) return false;
+  checkLift();
+  const a = lift;
+  lift = drag = lastGround = null;
+  if (!a) return true;
+  if (a.up) {
+    pointCursor(source !== 'pointer');
+    endCarry(a,true);
+  } else if (inside>=0 && onMat(a.p.x/2,a.p.y/2)) {
+    leaveRoom();renderView();
+  } else if (hitAt(a.p) === a.i) {
+    selected = a.i;
+    renderView();
+    if (source !== 'pointer' && zone()) focusControl(focusables(zone())[0]);
+  }
+  return true;
+}
+function input(key, source) {
+  if (lift) {
+    if (key==='Back') return cancelLift();
+    if (source!==lift.source || !directions[key]) return;
+    if (!lift.up) cancelLift();
+  }
+  if (key === 'OK' && canLift()) {
+    pointCursor(true);
+    if (pressResident(source,cursor)) return;
+  }
+  command(key);
+}
+function carryTarget(a) {
+  const scale = scaleAt();
+  if (inside < 0) return {x:Math.floor(a.p.x/(T*scale)+cam.x), y:Math.floor(a.p.y/(T*scale)+cam.y)};
+  // The room grid uses the sprite's top left, the pointer aims at its centre.
+  const snap = v => Math.round((v/scale - T/2) / ROOM_STEP) * ROOM_STEP;
+  return {x:snap(a.p.x),y:snap(a.p.y)};
+}
+function scrollCarry(a) {
+  const now=performance.now(), dt=Math.min(50,now-a.scrollAt);
+  a.scrollAt = now;
+  const edge=(n,limit)=> Math.min(0,n-56)+Math.max(0,n-limit+56);
+  for (const [k,limit] of [['x',WIDTH],['y',HEIGHT]])
+    cam[k] += Math.max(-56,Math.min(56,edge(a.p[k],limit)))*dt/(4200*zoom);
+}
+function paintCarry() {
+  const a=lift;
+  if (!a?.up) return;
+  const target=carryTarget(a), ok=canDrop(a,target);
+  const x=inside<0 ? Math.round((target.x-cam.x)*T) : target.x;
+  const y=inside<0 ? Math.round((target.y-cam.y)*T) : target.y;
+  const ink='#253444', rim=ok?'#92ffae':'#ff8269';
+  rect(x+6,y+24,20,6,'#14283980');
+  // Four corner brackets or a cross; the silhouette alone communicates validity.
+  for(const d of [2,0]) {
+    const colour=d ? ink : rim;
+    if (ok) for(const i of [0,1]) for(const j of [0,1]) {
+      rect(x+i*24-d,y+j*29-d,8+2*d,3+2*d,colour);
+      rect(x+i*29-d,y+j*24-d,3+2*d,8+2*d,colour);
+    } else for(let k=-3;k<=3;k++) for(const sign of [-1,1])
+      rect(x+14+k*3-d,y+14+sign*k*3-d,4+2*d,4+2*d,colour);
+  }
+  const liftBy=Math.min(1,(performance.now()-a.raisedAt)/120);
+  const bob=Math.round(2*Math.sin((performance.now()-a.raisedAt)/156));
+  const side=x+T/2 < WIDTH/scaleAt()/2 ? 1 : -1;
+  sprite(state.people[a.i],Math.max(0,Math.min(WIDTH/scaleAt()-T,x+side*12)),
+    Math.max(T,y-Math.round(48*liftBy)+bob),'down',false);
+}
+// Send geometry, never a JS verdict: the core checks terrain, doors and bodies.
+function syncBodies(room) {
+  api.isla_room_frame();
+  for (const [i,b] of indoor) if (b.room===room)
+    api.isla_room_body(i,Math.round(b.x),Math.round(b.y));
+}
+function beginCarry(a) {
+  if (night() || typeof api.isla_lift!=='function') return false;
+  if (a.room>=0) {
+    const actor=indoor.get(a.i);
+    if (!actor || actor.leaving || actor.room!==a.room) return false;
+    const layout=roomLayout(actor.kind);
+    if (!layout.mask) layout.mask=Array.from(layout.exit,v=>v<0?'0':'1').join('');
+    write(layout.mask);
+    api.isla_room_floor(a.room);
+    syncBodies(a.room);
+  }
+  if (!api.isla_lift(a.i)) return false;
+  return true;
+}
+function canDrop(a,target) {
+  if (a.room>=0) syncBodies(a.room);
+  else if (a.preview?.tick===tickedAt && a.preview.x===target.x && a.preview.y===target.y)
+    return a.preview.ok;
+  const ok=!!api.isla_can_drop(a.i,target.x,target.y);
+  a.preview={tick:tickedAt,...target,ok};
+  return ok;
+}
+function endCarry(a,commit) {
+  let {x,y}=carryTarget(a);
+  if (a.room>=0) syncBodies(a.room);
+  // Commit always revalidates, including people who walked into the preview.
+  const placed=api.isla_drop(a.i,x,y,+commit);
+  const fallback=a.room>=0 && !placed ? api.isla_restored_cell() : -1;
+  if (a.room>=0 && ((commit && placed) || fallback>=0)) {
+    if (fallback>=0) { x=roomX(fallback); y=roomY(fallback); }
+    const b=indoor.get(a.i);
+    Object.assign(b,{cell:y/ROOM_STEP*ROOM_COLS+x/ROOM_STEP,next:null,x,y,
+      spot:-1,moving:false,facing:'down',rest:1.5,yielding:false,greeting:null});
+  }
+  refresh();save();
+}
+
 const fingers = new Map();
 let pinch = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.onpointerdown = e => {
   // Touch contacts (including a second finger) also use button 0.
   if (e.button != null && e.button !== 0) return;
+  if (lift && lift.source !== 'pointer') return;
   // A tap outside only closes the menu, unless a material or the eraser is in hand.
   if (toolsOpen && mode === 'mirar') { lastGround = null; show(false); return; }
   pointCursor(false);
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, point(e));
-  if (fingers.size >= 2) { lastGround = null; if (fingers.size === 2) pinch = spread(); drag = null; }
-  else drag = { id: e.pointerId, ...point(e), cx: cam.x, cy: cam.y, moved: false };
+  if (fingers.size >= 2) {
+    const lifted = lift?.up;
+    cancelLift(); lastGround = drag = null;
+    if (fingers.size === 2) pinch = lifted ? 0 : spread();
+  } else {
+    const p = point(e);
+    drag = { id:e.pointerId, ...p, cx:cam.x, cy:cam.y, moved:false };
+    pressResident('pointer',p,e.pointerId);
+  }
 };
 canvas.onpointermove = e => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, point(e));
-  if (fingers.size === 2 && inside < 0) {
+  if (lift?.up && lift.source==='pointer' && lift.id===e.pointerId) {
+    lift.p=point(e);
+    if (e.buttons > 1) cancelLift();
+    return;
+  }
+  if (fingers.size === 2 && pinch && inside < 0) {
     const d = spread(), [a, b] = fingers.values();
     if (d > pinch * 1.3 || d < pinch * 0.75) { setZoom(d > pinch ? 1 : -1, {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}); pinch = d; }
     return;
   }
   if (!drag || drag.id !== e.pointerId) return;
   const p = point(e);
-  if (Math.hypot(p.x - drag.x, p.y - drag.y) > 24) drag.moved = true;
+  if (Math.hypot(p.x - drag.x, p.y - drag.y) > SLOP) {
+    if (lift) lift=null;
+    drag.moved = true;
+  }
   if (drag.moved) lastGround = null;
   if (drag.moved && inside < 0) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
 };
 canvas.onpointerup = e => {
   fingers.delete(e.pointerId);
+  if (lift?.source==='pointer' && lift.id===e.pointerId) {
+    const p=point(e);
+    if ((e.button != null && e.button!==0) || p.x<0 || p.y<0 || p.x>=WIDTH || p.y>=HEIGHT ||
+        (!lift.up && Math.hypot(p.x-lift.p.x,p.y-lift.p.y)>SLOP)) return cancelLift();
+    if (lift.up) lift.p=p;
+    return releaseLift('pointer');
+  }
   if ((e.button == null || e.button === 0) && drag && drag.id === e.pointerId && !drag.moved && !fingers.size) {
     const p = point(e), scale = inside >= 0 ? 2 : zoom, x = p.x / scale, y = p.y / scale;
     if (p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT &&
@@ -1664,7 +1893,11 @@ canvas.onpointerup = e => {
   }
   drag = null;
 };
-canvas.onpointercancel = canvas.onlostpointercapture = e => { fingers.delete(e.pointerId); drag = null; };
+canvas.onpointercancel = canvas.onlostpointercapture = e => {
+  if (!fingers.delete(e.pointerId)) return;
+  if (lift?.source==='pointer') cancelLift();
+  drag = null;
+};
 // One route for the browser's standard pad and the desktop test keys.
 const cursor = { x: WIDTH/2, y: HEIGHT/2 };
 let lastGround = null, keyboard = null, mapControl = false;
@@ -1677,7 +1910,7 @@ function pointCursor(on) {
   el.style.top = (cursor.y * 100 / HEIGHT) + '%';
 }
 function moveCursor(dx,dy) {
-  const size = inside < 0 ? zoom*T : T;
+  const size = inside < 0 ? zoom*T : lift?.up ? ROOM_STEP*2 : T;
   function shift(axis, delta, limit) {
     if (!delta) return;
     const p = cursor[axis] + size*delta;
@@ -1686,7 +1919,8 @@ function moveCursor(dx,dy) {
     if (inside < 0) cam[axis] += (p - cursor[axis]) / size;
   }
   shift('x',dx,WIDTH); shift('y',dy,HEIGHT);
-  draw(); pointCursor(true);
+  if (lift?.up) lift.p={...cursor};
+  draw(); pointCursor(!lift?.up);
   if (plan) hitCursor();
 }
 function hitCursor() {
@@ -1880,21 +2114,30 @@ let padId = '', previous = [], held = '', repeatAt = 0;
 function gamepad() {
   if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
   const pad = !document.hidden && Array.from(navigator.getGamepads()).find(p => p && p.mapping === 'standard');
-  if (!pad) { padId = held = ''; previous = []; return; }
+  if (!pad) {
+    if (lift?.source==='pad') cancelLift();
+    padId = held = ''; previous = []; return;
+  }
   const down = pad.buttons.map(b => b.pressed || b.value > .65);
   const [x=0,y=0] = pad.axes || [];
   if (!down.slice(12,16).some(Boolean) && Math.max(Math.abs(x),Math.abs(y)) > .62) {
     down[Math.abs(x)>Math.abs(y) ? x<0 ? 14 : 15 : y<0 ? 12 : 13] = true;
   }
   const id = pad.index + '/' + pad.id, now = performance.now();
-  if (id !== padId) held = '';
-  else {
+  if (id !== padId) {
+    if (lift?.source==='pad') cancelLift();
+    held = '';
+  } else {
+    if (previous[0] && !down[0] && !down[1]) releaseLift('pad');
+    if (down[1] && lift?.source==='pad') {
+      cancelLift(); held=''; previous=down; return;
+    }
     const n = padActions.findIndex((k,i) => k && down[i] && !previous[i]);
     if (n>=0) {
       const key = padActions[n];
-      held = directions[key] ? key : ''; repeatAt = now+350; command(key);
+      held = directions[key] ? key : ''; repeatAt = now+350; input(key,'pad');
     } else if (held && down[padActions.indexOf(held)] && now >= repeatAt) {
-      repeatAt = now+130; command(held);
+      repeatAt = now+130; input(held,'pad');
     } else if (held && !down[padActions.indexOf(held)]) held = '';
   }
   previous = down; padId = id;
@@ -1930,7 +2173,11 @@ function shortcut(key) {
 }
 if (typeof window !== 'undefined') {
   // F5 can arrive between two autosaves, right after moving the camera.
-  window.addEventListener('pagehide', () => { if (playing) save(); });
+  window.addEventListener('pagehide', () => { cancelLift(); if (playing) save(); });
+  window.addEventListener('blur', () => {
+    cancelLift(); fingers.clear(); drag=null; held='';
+  });
+  window.addEventListener('keyup', e => { if (e.key==='Enter') releaseLift('keys'); });
   window.addEventListener('keydown', e => {
     if (!state && $('create').hidden) return;
     if (e.target.closest('input:not([type=range]):not([type=checkbox]),textarea,[contenteditable]') && !keyboard) {
@@ -1942,7 +2189,7 @@ if (typeof window !== 'undefined') {
       '+':'Near','=':'Near','-':'Far'})[e.key] || (e.key.toLowerCase()==='m' ? 'Menu' : '');
     if (!key || (!state && (key === 'Near' || key === 'Far'))) return;
     e.preventDefault?.();
-    if (!e.repeat || directions[key]) command(key);
+    if (!e.repeat || directions[key]) input(key,'keys');
   });
 }
 canvas.onwheel = e => {
@@ -2076,7 +2323,15 @@ function play(stored = null) {
   let ticks = 0;
   setInterval(() => {
     if (pausedAt !== null || plan || origin) return;
-    api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
+    api.isla_tick();
+    if (lift?.up && api.isla_lifted()!==lift.i) {
+      // Night or an ended visit: never put them back in the old room.
+      pointCursor(lift.source!=='pointer');
+      drag=lift=null;
+    }
+    tickedAt = performance.now(); refresh(true);
+    if (++ticks % 10 === 0) save();
+  }, STEP);
   const frame = () => {
     if (!document.hidden) {
       gamepad();

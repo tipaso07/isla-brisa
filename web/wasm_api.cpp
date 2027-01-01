@@ -72,6 +72,14 @@ API(isla_decode) const char* isla_decode() {
     }
     return reply(s + "]");
 }
+API(isla_room_floor) void isla_room_floor(int room) { game->roomFloor(room, buffer); }
+API(isla_room_frame) void isla_room_frame() { game->clearBodies(); }
+API(isla_restored_cell) int isla_restored_cell() { return game->restoredCell(); }
+API(isla_room_body) void isla_room_body(int id, int x, int y) { game->roomBody(id,{x,y}); }
+API(isla_lift) int isla_lift(int id) { return game->lift(id); }
+API(isla_lifted) int isla_lifted() { return game->lifted(); }
+API(isla_can_drop) int isla_can_drop(int id, int x, int y) { return game->canDrop(id,{x,y}); }
+API(isla_drop) int isla_drop(int id, int x, int y, int commit) { return game->drop(id,{x,y},commit!=0); }
 API(isla_tick) void isla_tick() { game->tick(); }
 API(isla_catch_up) void isla_catch_up(int hours) { game->catchUp(hours); }
 // Read once at boot: footprint, level and position of the entrance all come from the map.
@@ -171,6 +179,16 @@ API(isla_state) const char* isla_state() {
              "],\"face\":[" + num(aFace.skin) + "," + num(aFace.eyes) + "," + num(aFace.hair) + "," + num(aFace.color) +
              "],\"snacks\":" + ids(c.snacks);
         s += ",\"tasted\":" + num(c.tasted);
+        if (const auto* e=game->encounter(i)) {
+            const bool second = e->second==i;
+            const Point goal = second ? e->right : e->left;
+            const int phase = e->elapsed < Game::kGather ? 0 :
+                e->elapsed < Game::kGather + Game::kTurn ? 1 : 2;
+            s += ",\"encounter\":{\"peer\":" + num(second ? e->first : e->second) +
+                ",\"side\":" + num(second) + ",\"phase\":" + num(phase) +
+                ",\"x\":" + num(goal.x) + ",\"y\":" + num(goal.y) +
+                ",\"chatted\":" + num(e->chatted) + "}";
+        }
         const Game::Visit& visit = game->visit(i);
         if (visit.host >= 0) {
             const int phase = visit.elapsed < Game::kApproach ? 0 :

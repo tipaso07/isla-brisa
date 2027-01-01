@@ -95,6 +95,73 @@ test('arrastre, cancelación y pinza no tocan el mundo; editar sí guarda',()=>{
   g.tapAt(100,110);assert.deepEqual(g.counts(),[1,3]);
   assert.equal(g.run('moves[1].fromX'),9);
 });
+function lifting() {
+  const g=game();
+  g.frame(700);
+  g.run(`const calls=[];
+    api.isla_lift=i=>(calls.push('up'+i),1);
+    write=t=>{if(t.length!==2400)throw Error("room mask")};
+    api.isla_room_floor=()=>{};api.isla_room_body=()=>{};
+    api.isla_room_frame=()=>{};api.isla_restored_cell=()=>-1;
+    api.isla_can_drop=()=>1;
+    api.isla_drop=(i,x,y,commit)=>calls.push([i,x,y,commit].join(':'));
+    const b=visiblePeople.find(v=>v.i===0);
+    cursor.x=b.x+16;cursor.y=b.bottom-16;`);
+  g.x=g.run('cursor.x');g.y=g.run('cursor.y');
+  g.key=key=>g.events.keydown({key,target:{closest:()=>null}});
+  return g;
+}
+
+test('450 ms capturan al vecino pintado; un toque corto abre la ficha y un arrastre desplaza el mapa',()=>{
+  const g=lifting(), {x,y}=g;
+  g.event('down',x,y);g.frame(1149);assert.equal(g.run('lift.up'),false);
+  g.frame(1150);assert.equal(g.run('lift.up && personAt(cursor.x,cursor.y)===-1'),true);
+  g.event('move',x+64,y);g.event('up',x+64,y);
+  assert.equal(g.run('calls.join("/")'),'up0/0:8:6:1');
+  assert.equal(g.run('selected'),-1);
+  const m=lifting();
+  m.event('down',x,y);m.event('move',x-80,y);m.frame(1300);m.event('up',x-80,y);
+  assert.equal(m.run('!lift && cam.x>0 && !calls.length'),true);
+  const t=lifting();t.tapAt(x,y);assert.equal(t.run('selected'),0);
+});
+
+test('un cruce de vecinos no cambia la identidad; un segundo dedo cancela sin colocar',()=>{
+  const g=lifting(),{x,y}=g;
+  g.event('down',x,y);g.run('visiblePeople[0].i=1');g.frame(1200);g.event('up',x,y);
+  assert.equal(g.run('!calls.length && selected<0'),true);
+  for(const time of [850,1200]) {
+    const h=lifting();
+    h.event('down',x,y);h.frame(time);h.event('down',x+80,y,2);
+    h.event('move',x+230,y,2);h.event('up',x+230,y,2);h.event('up',x,y);
+    assert.equal(h.run('!lift && selected<0'),true);
+    assert.equal(h.run('zoom!==1'),time===850);
+    assert.equal(h.run('calls.join("/")'),time===850?'':'up0/0:6:6:0');
+  }
+});
+
+test('Enter y A distinguen pulsar de soltar; Escape y desconexión cancelan',()=>{
+  const g=lifting();g.key('Enter');g.frame(1260);g.key('ArrowRight');
+  g.events.keyup({key:'Enter'});
+  assert.equal(g.run('calls.join("/")'),'up0/0:7:6:1');
+  const h=lifting();
+  h.run(`const pad={id:'Q',index:0,mapping:'standard',buttons:Array.from({length:16},()=>({pressed:false}))};
+    let active=[pad];globalThis.navigator={getGamepads:()=>active};gamepad();
+    pad.buttons[0].pressed=true; gamepad()`);
+  h.frame(1200);h.run('gamepad();gamepad()');h.key('ArrowRight');
+  h.run('active=[];gamepad()');
+  assert.equal(h.run('calls.join("/")'),'up0/0:6:6:0');
+  const j=lifting();j.key('Enter');j.frame(1200);j.key('Escape');j.events.keyup({key:'Enter'});
+  assert.equal(j.run('!lift && selected<0 && calls.length===2'),true);
+});
+
+test('en la casa Esc cancela el traslado, no la habitación',()=>{
+  const g=lifting();
+  g.data.objects=[[17,2,2,1]];g.people[0].inside=17;
+  g.run('inside=17;refresh();const body=visiblePeople[0];cursor.x=2*(body.x+16);cursor.y=2*(body.bottom-16)');
+  g.key('Enter');g.frame(1220);g.key('Escape');
+  assert.equal(g.run('!lift && inside===17 && calls.length===2'),true);
+});
+
 test('el botón secundario y el central no pintan ni guardan terreno',()=>{
   const g=game();g.frame(0);
   g.run("show(true,'edit'); mode='construir'; item=1; let painted=0;api.isla_paint=()=>(painted++,0)");
@@ -459,7 +526,7 @@ test('flechas, Enter, Esc y menú usan una sola acción y respetan la visita',()
   const press=key=>g.events.keydown({key,target:{closest:()=>null}});
   g.run('cursor.x=160;cursor.y=208');
   press('ArrowRight');assert.equal(g.run('cursor.x'),192);
-  press('Enter');assert.equal(g.run('selected'),0);
+  press('Enter');g.events.keyup({key:'Enter'});assert.equal(g.run('selected'),0);
   press('ArrowRight');assert.equal(g.run('cursor.x'),192);
   press('Escape');press('m');assert.equal(g.run('toolsOpen'),true);
   press('Escape');assert.equal(g.run('toolsOpen'),false);assert.deepEqual(g.counts(),[0,2]);
@@ -836,6 +903,63 @@ test('el catálogo completo expone 29 cortes y no inventa un séptimo tono en lo
 });
 
 // A narrow bed across the middle leaves a clear strip near the lower wall.
+test('la mira conserva la escala en ambos extremos y la cámara sigue solo al dedo en el borde',()=>{
+  for (const z of ['overview(state)','3']) {
+    const g=lifting();
+    g.run('zoom='+z+';draw();const body=visiblePeople.find(b=>b.i===0)');
+    const x=g.run('zoom*(body.x+16)'), y=g.run('zoom*(body.bottom-16)');
+    g.event('down',x,y);g.frame(1200);
+    assert.equal(g.run('lift?.up'),true);
+    const before=g.run('cam.x'), scale=g.run('zoom');
+    g.event('move',951,307);g.frame(1250);
+    assert.equal(g.run('zoom'),scale);
+    if(z==='3') assert.ok(g.run('cam.x')>before);
+    g.events.blur();g.event('up',951,307);
+    assert.equal(g.run('!lift && selected<0 && calls.length===2 && calls[1].endsWith(":0")'),true);
+  }
+});
+
+test('no captura detrás de menús ni coloca al perder el toque',()=>{
+  const g=lifting();
+  g.run("show(true,'people')");
+  g.event('down',g.x,g.y);g.frame(1450);g.event('up',g.x,g.y);
+  assert.equal(g.run('calls.length===0 && selected<0'),true);
+  const h=lifting();h.event('down',h.x,h.y);h.frame(1300);
+  h.event('cancel',h.x,h.y);h.event('up',h.x,h.y);
+  assert.equal(h.run("!lift && calls.join('/')==='up0/0:6:6:0'"),true);
+});
+
+test('encuentro exterior: se miran, se turnan y no se altera la amistad al dibujar',()=>{
+  const g=game();
+  Object.assign(g.people[0],{x:6,y:6,encounter:{peer:1,side:0,phase:1}});
+  Object.assign(g.people[1],{x:7,y:6,encounter:{peer:0,side:1,phase:1}});
+  g.run('refresh()');g.frame(800);
+  assert.equal(g.run('!!encounterText(0) && !encounterText(1)'),true);
+  assert.equal(g.run("facePeer(7,6,6,6)"),'left');
+  for(const p of g.people)p.encounter.phase=2;
+  g.data.pairs=[{a:0,b:1,fight:true}];g.run('refresh()');
+  assert.equal(g.run('encounterText(0)'),"");
+  assert.match(g.run('encounterText(1)'),/Otro/);
+  assert.equal(g.counts()[0],0);
+});
+
+test('encuentro interior: usa las rutas de la sala, mira a la pareja y sigue caminando',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=g.people[1].inside=17;
+  g.run('inside=17;refresh();const seats=roomLayout(2).meeting;');
+  for(let i=0;i<2;i++){
+    const cell=g.run('seats['+i+']');
+    g.people[i].encounter={peer:1-i,side:i,phase:1,x:g.run('roomX('+cell+')'),y:g.run('roomY('+cell+')')};
+    g.run('const pos'+i+'='+cell+';indoor.set('+i+',{room:17,kind:2,cell:pos'+i+',x:roomX(pos'+i+'),y:roomY(pos'+i+'),spot:-1,rest:0})');
+  }
+  g.run('refresh()');
+  assert.equal(g.run("indoor.get(0).facing==='right' && indoor.get(1).facing==='left' && !!indoor.get(0).line && !indoor.get(1).line"),true);
+  for(const p of g.people) delete p.encounter;
+  g.run('refresh()');g.frame(50);
+  assert.equal(g.run('indoor.get(0).spot>=0 && indoor.get(1).spot>=0'),true);
+});
+
 function visitRoom() {
   const g = game();
   g.data.objects=[[17,2,2,1]];
