@@ -6,12 +6,12 @@
 <title>Isla Brisa (núcleo)</title>
 <meta name="claude:search" content="Prototipo de un juego de vida en una isla. Se crean tres personajes, se construye el mapa y se cuidan sus amistades. Gráficos simples dibujados con formas.">
 <style>
-body{margin:0;background:#17323f;color:#fff;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:8px;gap:8px}
+body{margin:0;background:#17323f;color:#fff;font:14px Isla,monospace;display:flex;flex-direction:column;align-items:center;padding:8px;gap:8px}
 [hidden]{display:none!important}
 #game,#create,#cards{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;max-width:960px}
 canvas{width:100%;image-rendering:pixelated;touch-action:none;border-radius:8px}
 .row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
-button{background:#fff;color:#17323f;border:0;border-radius:10px;padding:9px 11px;font:600 13px system-ui}
+button{background:#fff;color:#17323f;border:0;border-radius:10px;padding:9px 11px;font:600 13px Isla,monospace}
 button.on{background:#ffc94d}button:disabled{opacity:.4}
 fieldset{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #6f95a5;display:flex;flex-direction:column;gap:6px}
 fieldset>label{display:flex;justify-content:space-between;gap:8px}
@@ -41,11 +41,11 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #list.edit button{flex-basis:30%;font-size:8px;line-height:10px;justify-content:center}
 #list.edit canvas.portrait{width:calc(var(--btn) - 14px);height:calc(var(--btn) - 14px)}
 #list.edit button.on{background:#ffc94d}
-#list i{font:normal 18px/20px system-ui}
+#list i{font:normal 18px/20px Isla,monospace}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
 /* 480 x 320. One fixed profile rail; menus replace its content, not the scenery. */
 #card{position:absolute;inset:0;isolation:isolate;z-index:5;container-type:size;background:#204442;color:#263f42;
-  font:600 clamp(10px,2.5cqw,19px)/1.15 system-ui,sans-serif;--ink:#253a40;--paper:#fff7de;--line:clamp(2px,.45cqw,4px)}
+  font:600 clamp(10px,2.5cqw,19px)/1.15 Isla,monospace;--ink:#253a40;--paper:#fff7de;--line:clamp(2px,.45cqw,4px)}
 #card *{box-sizing:border-box}
 #card button,#journal button,#hud,#exitRoom{border:2px solid #353d3b;border-radius:8px;color:#263e49;background:#fff3c6;padding:5px 8px;box-shadow:inset 0 -3px #dcb573;white-space:nowrap}
 #stage{position:absolute;inset:0 0 0 36.66667%;overflow:hidden;background:#317c79}
@@ -159,6 +159,26 @@ body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;tra
   #journal .row{width:100%;flex-wrap:nowrap;align-items:center}
   #journal select,#journal input{max-width:25%;min-width:0}
 }
+/* Pixel art everywhere: square corners, stepped outlines and a bitmap-style typeface. */
+/*FONT*/
+*,*:before,*:after{border-radius:0!important}
+button,input,select,textarea{font-family:Isla,monospace}
+#card{--px:max(2px,.5cqw)}
+#thought,#reply,#profile,#visitActions button,#card #cardClose,#pickList button{border:0;
+ box-shadow:0 calc(-1 * var(--px)) var(--ink),0 var(--px) var(--ink),calc(-1 * var(--px)) 0 var(--ink),var(--px) 0 var(--ink)}
+#pickList{padding:var(--px)}
+#pickList button{margin-bottom:calc(var(--px) * 3)}
+#pickList button.on{box-shadow:0 calc(-1 * var(--px)) var(--ink),0 var(--px) var(--ink),calc(-1 * var(--px)) 0 var(--ink),var(--px) 0 var(--ink),inset 0 -3px #7eb6a5}
+#pickList canvas{order:-1;flex:none;width:6cqw;height:6cqw;image-rendering:pixelated}
+#thought:after{width:calc(var(--px) * 7);height:calc(var(--px) * 5);left:46%;border:0;transform:none;
+ background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 5' shape-rendering='crispEdges'%3E%3Cpath fill='%23253a40' d='M0 0H7V2H6V3H5V4H4V5H3V4H2V3H1V2H0Z'/%3E%3Cpath fill='%23fffdf2' d='M1 0H6V2H5V3H4V4H3V3H2V2H1Z'/%3E%3C/svg%3E") center/100% 100%}
+#editor button,#editor input{background:#fff3c6;color:#253c42;border:0;margin:3px;
+ box-shadow:0 -3px #353d3b,0 3px #353d3b,-3px 0 #353d3b,3px 0 #353d3b}
+#editor #chips button.on{background:#ffc94d}
+#editor #applyEdit{background:#c4ee9e}
+#cardClose svg{width:62%;height:62%;fill:#253c42}
+#cardClose .back,#cardClose[data-icon=back] .close{display:none}
+#cardClose[data-icon=back] .back{display:block}
 </style>
 </head>
 <body>
@@ -183,7 +203,7 @@ body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;tra
       <button id="actionsBtn" aria-controls="drawer"><canvas id="listPic" width="16" height="16" aria-hidden="true"></canvas>Acciones</button>
     </div>
   </div>
-  <button id="cardClose" aria-label="Volver a la isla">×</button>
+  <button id="cardClose" aria-label="Volver a la isla"><svg class="close" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 3H6V5H7V6H9V5H10V3H13V6H11V7H10V9H11V10H13V13H10V11H9V10H7V11H6V13H3V10H5V9H6V7H5V6H3Z"/></svg><svg class="back" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path d="M8 3H11V5H9V7H7V9H9V11H11V13H8V11H6V9H4V7H6V5H8Z"/></svg></button>
   <section id="profile">
     <header><b id="cardName" dir="auto"></b><small id="nature"></small></header>
     <div id="summary">

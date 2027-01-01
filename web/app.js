@@ -104,7 +104,7 @@ function hud() {
 const canvas = $('c');
 let ctx = canvas.getContext('2d'); // swapped for a moment to draw thumbnails
 const rect = (x, y, w, h, colour) => { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); };
-function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(text, x, y); }
+function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.fillText(text, x, y); }
 
 // Sprites are optional: every drawing has a plain-shapes fallback.
 const art = {};
@@ -398,7 +398,7 @@ function speech(text, x, y) {
     if (last && (last + ' ' + word).length > 23) lines.push(word);
     else lines[lines.length - 1] = last ? last + ' ' + word : word;
   }
-  ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
+  ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
   const width = Math.max(...lines.map(line => ctx.measureText(line)?.width || line.length * 6)) / 2 + 4;
   x = Math.max(width, Math.min(480 - width, x));
   y = Math.max(14 + (lines.length - 1) * 12, y);
@@ -599,10 +599,15 @@ function entry(name, picture, action, on, caption) {
   b.onclick = action;
   $('list').append(b);
 }
-function symbol(text) {
-  const s = document.createElement('i');
-  s.textContent = text;
-  return s;
+// Tray tools drawn pixel by pixel, never with font symbols.
+function toolIcon(name) {
+  const [c, pen] = canvasOf(16);
+  pixels(pen, {
+    mover: ['.......kk.......','......kkkk......','.....kkkkkk.....','.......kk.......','.......kk.......','..k....kk....k..','.kk....kk....kk.','kkkkkkkkkkkkkkkk','kkkkkkkkkkkkkkkk','.kk....kk....kk.','..k....kk....k..','.......kk.......','.......kk.......','.....kkkkkk.....','......kkkk......','.......kk.......'],
+    borrar: ['................','.kk..........kk.','.kkk........kkk.','..kkk......kkk..','...kkk....kkk...','....kkk..kkk....','.....kkkkkk.....','......kkkk......','......kkkk......','.....kkkkkk.....','....kkk..kkk....','...kkk....kkk...','..kkk......kkk..','.kkk........kkk.','.kk..........kk.','................'],
+    deshacer: ['................','................','....kk..........','...kkk..........','..kkkkkkkkk.....','.kkkkkkkkkkkk...','..kkkkkkkkkkkk..','...kkk.....kkk..','....kk......kk..','............kk..','............kk..','...........kkk..','.....kkkkkkkk...','.....kkkkkkk....','................','................']
+  }[name], {k:'#253c42'});
+  return c;
 }
 function list() {
   const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.group,p.outfit])]);
@@ -630,9 +635,9 @@ function list() {
       const first = unlocked.find(e => has(e.it));
       if (first) entry(name, thumbnail(first.it), () => { show(true, 'edit', n); }, false, name);
     });
-    entry('Mover', symbol('✥'), () => { resetPlan(); mode = mode === 'mover' ? 'mirar' : 'mover'; list(); if (mode === 'mover') say('Elige qué quieres mover.'); }, mode === 'mover', 'Mover');
-    entry('Borrar', symbol('✖'), () => { resetPlan(); mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
-    entry('Deshacer', symbol('↩'), undoEdit, false, 'Deshacer');
+    entry('Mover', toolIcon('mover'), () => { resetPlan(); mode = mode === 'mover' ? 'mirar' : 'mover'; list(); if (mode === 'mover') say('Elige qué quieres mover.'); }, mode === 'mover', 'Mover');
+    entry('Borrar', toolIcon('borrar'), () => { resetPlan(); mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
+    entry('Deshacer', toolIcon('deshacer'), undoEdit, false, 'Deshacer');
   } else unlocked.filter(e => CATEGORIES[category][1](e.it)).forEach(({ it, i }) =>
     entry(it[0], thumbnail(it), () => { resetPlan(); mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i, it[0]));
 }
@@ -792,9 +797,7 @@ function drawVisitor() {
   visitBackground(p);
   const c = $('fullBody').getContext('2d');
   const sheet = sheetOf(p);
-  const frame = Math.floor(performance.now() / 280) % 12;
-  const lift = frame === 3 || frame === 4 || frame === 9 ? -2 : 0;
-  const pose = [selected,p.look,p.outfit,lift,!!sheet].join('/');
+  const pose = [selected,p.look,p.outfit,!!sheet].join('/');
   if (pose === idlePose) return;
   idlePose = pose;
   c.imageSmoothingEnabled = false;
@@ -804,11 +807,11 @@ function drawVisitor() {
     c.fillRect(x,y,w,4);
   if (sheet) {
     // Exactly six screen pixels for each source pixel at 480 x 320.
-    c.drawImage(sheet, 18 * 16, 32, 16, 32, 32, lift, 96, 192);
+    c.drawImage(sheet, 18 * 16, 32, 16, 32, 32, 0, 96, 192);
   } else {
     const previous = ctx;
     ctx = c;
-    try { ctx.save(); ctx.translate(0, lift); ctx.scale(4,4); sprite(p,4,16,'down',false); ctx.restore(); }
+    try { ctx.save(); ctx.scale(4,4); sprite(p,4,16,'down',false); ctx.restore(); }
     finally { ctx = previous; }
   }
 }
@@ -880,6 +883,23 @@ function foodIcon(food) {
   }
   return canvas;
 }
+function outfitIcon(id) {
+  const [canvas,c]=canvasOf(16);
+  const layer=art['outfit'+id];
+  if (layer) c.drawImage(layer, 18*16, 46, 16, 16, 0, 0, 16, 16);
+  else pixels(c,['....kk....kk....','...kcckkkkcck...','..kccccccccccck.','.kcccccccccccck.','.kcckcccccckcck.','..kk.kcccck.kk..','.....kcccck.....','.....kcccck.....','.....kcccck.....','.....kkkkkk.....'],
+    {k:'#24383c',c:shirt({outfit:id})},3);
+  return canvas;
+}
+// Gifts that are not clothes: a flower pot and a framed keepsake.
+function objectIcon(id) {
+  const [canvas,c]=canvasOf(16);
+  pixels(c, id === 0 ?
+    ['.....rr..rr.....','....ryyrryyr....','.....rr..rr.....','......g..g......','...gg.g..g.gg...','....gggggggg....','.......gg.......','..kkkkkkkkkkkk..','..koooooooooook.','...kkkkkkkkkkk..','....kooooooook..','....kooooooook..','.....kkkkkkkk...'] :
+    ['................','.kkkkkkkkkkkkkk.','.kyyyyyyyyyyyyk.','.kybbbbbbbbbbyk.','.kybbbbwwbbbbyk.','.kybbbbwwbbbbyk.','.kybbbbbbbggbyk.','.kybbggbbggggyk.','.kybggggggggbyk.','.kyyyyyyyyyyyyk.','.kkkkkkkkkkkkkk.'],
+    {k:'#24383c',r:'#df5f4c',y:'#ffca52',g:'#469354',o:'#c9733f',b:'#8fd0e8',w:'#fffcea'}, 2);
+  return canvas;
+}
 function node(tag, content) {
   const el = document.createElement(tag);
   if (content !== undefined) el.textContent = content;
@@ -921,7 +941,7 @@ function showProfile(p) {
 
 function backVisit() {
   if (!page) return closeVisit();
-  switchPage(page === 'Comida' || page === 'Vestimenta' ? 'Acciones' : '');
+  switchPage(['Comida','Vestimenta','Objeto'].includes(page) ? 'Acciones' : '');
   renderView();
 }
 $('giftBtn').onclick = () => { switchPage('Regalar'); renderView(); };
@@ -941,7 +961,7 @@ function mealReaction(id,food) {
 function panel() {
   const p = state.people[selected];
   const open = visiting();
-  const holdTime = open || (editing && selected === editing.id);
+  const holdTime = open || !!editing; // Nobody wanders off while being looked at.
   if (holdTime && pausedAt === null) pausedAt = performance.now();
   if (!holdTime && pausedAt !== null) {
     const elapsed = performance.now() - pausedAt;
@@ -971,7 +991,7 @@ function panel() {
   $('drawer').hidden = !page;
   $('drawerTitle').textContent = page;
   $('visitActions').hidden = !!page || !!p.away;
-  $('cardClose').textContent = page ? '‹' : '×';
+  $('cardClose').dataset.icon = page ? 'back' : 'close';
   const act = (text, action, viewOnly) => button($('social'), text, action, false, false, viewOnly);
   const row = $('choices');
   $('social').textContent = '';
@@ -983,38 +1003,46 @@ function panel() {
   };
   if (p.away || !page) return;
   option('‹ Volver', backVisit);
-  if (page !== 'Acciones') {
-    if (page === 'Comida') {
-      FOODS.concat(state.recipes).forEach((name, id) => {
-        const qty = state.pantry[id];
-        if (qty > 0) {
-          option(name + ' ×' + qty, () =>
-            use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
-          row.children[row.children.length-1].append(foodIcon(id));
-        }
-      });
-    } else if (page === 'Vestimenta') {
-      WARDROBE.forEach((name, id) => {
-        if (p.wardrobe & (1 << id)) option(name, () =>
-          use(api.isla_wear(selected, id), 'Ahora lleva ' + name + '.', 'No disponible.'),
-          p.outfit === id, p.outfit === id);
-      });
-    } else if (page === 'Regalar') {
-      GIFTS.forEach((name, id) => {
-        const wearable = id < WARDROBE.length - 1, qty = state.gifts[id];
-        if (!qty || (wearable && (p.wardrobe & (1 << (id + 1))))) return;
-        const effect = wearable ? 'Ropa: ' : '';
-        option(effect + name + ' ×' + qty, () =>
-          use(api.isla_give(selected, id), wearable ? name + ' ya está en Vestimenta.' : '¡Le alegraste el día!',
-              'No necesita este regalo ahora.'));
-      });
-    }
-    if (row.children.length === 1) feedback('No hay más artículos disponibles hoy.');
+  const withIcon = picture => row.children[row.children.length-1].append(picture);
+  const food = () => FOODS.concat(state.recipes).forEach((name, id) => {
+    const qty = state.pantry[id];
+    if (!(qty > 0)) return;
+    option(name + ' ×' + qty, () =>
+      use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
+    withIcon(foodIcon(id));
+  });
+  // Gift numbers follow the core: new outfits first, then the objects.
+  const give = (id, name, message, picture) => {
+    const qty = state.gifts[id];
+    if (!qty) return;
+    option(name + ' ×' + qty, () => use(api.isla_give(selected, id), message, 'No necesita este regalo ahora.'));
+    withIcon(picture);
+  };
+  const newClothes = () => WARDROBE.slice(1).forEach((name, id) => {
+    if (!(p.wardrobe & (1 << (id + 1)))) give(id, name, name + ' ya está en Vestimenta.', outfitIcon(id + 1));
+  });
+  if (page === 'Aviso') return eventButtons(p, act);
+  if (page === 'Acciones') {
+    option('Comida', () => switchPage('Comida'));
+    option('Vestimenta', () => switchPage('Vestimenta'));
+    option('Objeto', () => switchPage('Objeto'));
     return;
   }
-  option('Comida', () => switchPage('Comida'));
-  option('Vestimenta', () => switchPage('Vestimenta'));
-  option('Editar vecino', () => openEditor(selected));
+  if (page === 'Comida') food();
+  else if (page === 'Vestimenta') {
+    WARDROBE.forEach((name, id) => {
+      if (!(p.wardrobe & (1 << id))) return;
+      option(name, () => use(api.isla_wear(selected, id), 'Ahora lleva ' + name + '.', 'No disponible.'),
+        p.outfit === id, p.outfit === id);
+      withIcon(outfitIcon(id));
+    });
+  } else if (page === 'Objeto') GIFTS.slice(WARDROBE.length - 1).forEach((name, i) =>
+    give(WARDROBE.length - 1 + i, name, '¡Le alegraste el día!', objectIcon(i)));
+  else if (page === 'Regalar') { newClothes(); food(); }
+  if (row.children.length === 1) feedback('No hay más artículos disponibles hoy.');
+}
+// Worries and quarrels are answered only when a neighbour asks for help.
+function eventButtons(p, act) {
   if (p.worried) act('Escuchar', () => api.isla_worry(selected));
   state.pairs.filter(x => x.a === selected || x.b === selected).forEach(x => {
     const other = state.people[x.a === selected ? x.b : x.a].name;
@@ -1029,10 +1057,9 @@ function panel() {
       act('Dejar que terminen', () => api.isla_breakup(x.a, x.b, 0));
     }
   });
-  act('Viajar', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
 }
 $('cardClose').onclick = backVisit;
-$('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); } };
+$('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); switchPage('Aviso'); renderView(); } };
 
 // A preview is UI state. Only confirming an accepted transaction saves the game.
 let origin = null, plan = null;

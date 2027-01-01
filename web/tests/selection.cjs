@@ -161,7 +161,7 @@ test('la ficha junta pensamiento y acciones, y la comida se abre dentro',()=>{
   assert.equal(g.elements.summary.hidden,false);
   assert.equal(g.elements.drawer.hidden,true);
   g.elements.actionsBtn.onclick();
-  assert.deepEqual(names(),['‹ Volver','Comida','Vestimenta','Editar vecino']);
+  assert.deepEqual(names(),['‹ Volver','Comida','Vestimenta','Objeto']);
   g.elements.choices.children[1].onclick();
   assert.deepEqual(names(), ['‹ Volver','Arroz ×2','Pan ×1']);assert.deepEqual(g.counts(),[0,2]);
   g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,false);
@@ -406,23 +406,33 @@ test('solo la parte visible del tapete de 16 por 16 sirve de salida',()=>{
   assert.equal(g.run('onMat(240,300) && !onMat(240,256) && !onMat(277,300)'),true);
 });
 
-test('editar desde Acciones mantiene la pausa y vuelve al mismo vecino con su ropa',()=>{
+test('Acciones no ofrece editar, amistar ni viajar; Regalar ofrece ropa y comida con dibujo',()=>{
   const g=game(), el=g.elements;
-  g.people[0].outfit=1;
-  g.run('let steps=0; api.isla_tick=()=>steps++; play(); selected=0; renderView()');
+  g.data.pairs=[{a:0,b:1,bond:0,fight:true,confess:-1,breakup:false}];
+  g.run('refresh(); selected=0; renderView()');
   el.actionsBtn.onclick();
-  el.choices.children[3].onclick();
-  assert.equal(el.chips.hidden,true);
-  assert.equal(el.card.hidden,true);
-  assert.equal(g.run('editing.id'),0);
-  g.tick(); el.cancelEdit.onclick();
-  assert.equal(g.run('steps'),0);
-  assert.equal(el.card.hidden,false);
-  assert.equal(g.run('selected'),0);
-  assert.equal(g.run('state.people[0].outfit'),1);
-  assert.equal(g.run('page'),'Acciones');
-  g.run("command('Back');command('Back')");
-  g.tick();assert.equal(g.run('steps'),1);
+  assert.equal(el.social.children.length,0);
+  assert.equal(el.choices.children.length,4);
+  g.run('backVisit()'); el.giftBtn.onclick();
+  const names=el.choices.children.map(b=>b.text);
+  assert.deepEqual(names,['‹ Volver','Cielo ×1','Arena ×1','Arroz ×2','Pan ×1']);
+  assert.ok(el.choices.children.slice(1).every(b=>b.children.length===1));
+});
+
+test('el aviso de pelea se atiende desde su propia pantalla',()=>{
+  const g=game(), el=g.elements;
+  g.data.pairs=[{a:0,b:1,bond:0,fight:true,confess:-1,breakup:false}];
+  g.run('refresh(); renderView()');
+  el.alert.onclick();
+  assert.equal(g.run('page'),'Aviso');
+  assert.deepEqual(el.social.children.map(b=>b.text),['Amistar con Vecino 1']);
+});
+
+test('el reloj se detiene mientras se edita desde la bandeja',()=>{
+  const g=game();
+  g.run('let steps=0; api.isla_tick=()=>steps++; play(); openEditor(0)');
+  g.tick(); assert.equal(g.run('steps'),0);
+  g.elements.cancelEdit.onclick(); g.tick(); assert.equal(g.run('steps'),1);
 });
 
 test('no se consume ni guarda un plato rechazado',()=>{
