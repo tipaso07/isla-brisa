@@ -43,26 +43,61 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #list.edit button.on{background:#ffc94d}
 #list i{font:normal 18px/20px system-ui}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
-/* One full-screen visit. Keep the UI at display scale, not at map zoom. */
-#card{position:absolute;inset:0;isolation:isolate;z-index:5;display:grid;grid-template-columns:55% 45%;grid-template-rows:minmax(0,1fr) 21%;
-  background:#82d6dd;color:#263e49;container-type:size}
-#card:before,#card:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1}
-#card:before{background:linear-gradient(#8bd8e8 0 53%,#bbebdf 53% 57%,#72bd84 57% 62%,#94d97c 62% 66%,#ace78c 66% 100%)}
-#card:after{width:12%;height:4%;top:16%;left:54%;background:#e5f8f1;box-shadow:3cqw -2cqw #e5f8f1,9cqw 0 #e5f8f1,24cqw 1cqw #e5f8f1,30cqw -1cqw #e5f8f1,34cqw 1cqw #e5f8f1}
-#profile{margin:3.6cqh 0 0 2.5cqw;min-height:0;overflow:auto;scrollbar-width:thin;background:#fff7dc;border:2px solid #343f40;border-radius:12px;box-shadow:inset 0 -4px #edd69b,0 3px #32646766;padding:2.1cqw;font-size:clamp(10px,2.55cqw,18px);line-height:1.34}
+/* 480 x 320. One fixed profile rail; menus replace its content, not the scenery. */
+#card{position:absolute;inset:0;isolation:isolate;z-index:5;container-type:size;background:#204442;color:#263f42;
+  font:600 clamp(10px,2.5cqw,19px)/1.15 system-ui,sans-serif;--ink:#253a40;--paper:#fff7de;--line:clamp(2px,.45cqw,4px)}
+#card *{box-sizing:border-box}
 #card button,#journal button,#hud,#exitRoom{border:2px solid #353d3b;border-radius:8px;color:#263e49;background:#fff3c6;padding:5px 8px;box-shadow:inset 0 -3px #dcb573;white-space:nowrap}
-#cardName{font-size:clamp(14px,3.7cqw,26px);overflow-wrap:anywhere;line-height:1.05}
-#thought{margin:1.6cqh 0;font-size:clamp(11px,2.95cqw,21px);font-weight:650;overflow-wrap:anywhere}
-#info{color:#446063}
-#cardClose{position:absolute;right:2cqw;top:3cqh;min-width:36px;min-height:34px;font-size:16px;z-index:1}
-#social{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
-#social button{font-size:clamp(10px,2.5cqw,16px);max-width:100%;overflow:hidden;text-overflow:ellipsis}
-#stage{display:flex;align-items:flex-end;justify-content:center;min-height:0}
-#fullBody{height:min(208px,73cqh);width:auto;max-width:100%;image-rendering:pixelated;pointer-events:none}
-#reply{color:#994627;min-height:1em;font-weight:bold;margin-top:4px}
-#choices{grid-column:1/-1;display:flex;gap:6px;align-items:stretch;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#417968 #a1d585;padding:2cqh 2.5cqw}
-#choices button{flex:1 0 auto;min-width:22%;font-size:clamp(11px,2.85cqw,18px)}
-#choices button.on{background:#ffcc6c;color:#442f1f;opacity:1}
+#stage{position:absolute;inset:0 0 0 36.66667%;overflow:hidden;background:#317c79}
+#scenery{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#fullBody{position:absolute;left:50%;bottom:18.75%;height:65%;width:auto;transform:translateX(-50%);image-rendering:pixelated;pointer-events:none}
+#place{position:absolute;left:2.6%;top:3%;background:#183d46e8;color:#fffaeb;padding:1.2cqh 2.1cqw;border-radius:4px;font-size:2.35cqw;letter-spacing:.02em}
+#thought,#reply{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none;text-align:center;
+ background:#fffdf2;color:#243b3d;border:var(--line) solid var(--ink);border-radius:2cqw;padding:1.8cqh 2.5cqw;
+ font-size:2.8cqw;line-height:1.18;box-shadow:0 .8cqh #1b343639;overflow-wrap:anywhere}
+#thought{top:14.5%;width:max-content;max-width:87%;font-weight:700}
+#thought:after{content:"";position:absolute;top:100%;left:46%;width:2.4cqw;height:2.4cqw;background:#fffdf2;border:solid var(--ink);border-width:0 var(--line) var(--line) 0;transform:translateY(-45%) rotate(45deg)}
+#reply{bottom:2.4%;width:92%;font-size:2.55cqw;font-weight:700;background:#fff2ba}
+#card #cardClose{position:absolute;right:1.6%;top:2.5%;width:8cqw;height:11.25cqh;line-height:1;z-index:2;padding:0;font-size:5cqw;display:grid;place-items:center}
+#profile{position:absolute;inset:2.5% auto 2.5% 1.65%;width:35%;display:flex;flex-direction:column;background:var(--paper);
+ border:var(--line) solid var(--ink);border-radius:2.4cqw;overflow:hidden;box-shadow:inset 0 -1cqh #edc877,0 1cqh #112c3955, .7cqw 0 #112c3922}
+#profile header{padding:1.6cqh 1.9cqw;background:#106e69;color:#fffbdf;border-bottom:var(--line) solid #244549;display:grid;gap:.7cqh}
+#cardName{font-weight:850;font-size:3.55cqw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#nature{font-size:2.3cqw;color:#d3f7df;white-space:nowrap}
+#summary,#drawer{display:flex;flex:1;flex-direction:column;gap:1.1cqh;min-height:0;padding:1.4cqh 1.5cqw 2.4cqh}
+#summary h3,#drawer h3{margin:0;font-size:2.6cqw;line-height:1.28;color:#284746}
+#stomachRow{display:flex;align-items:center;gap:1.65cqw;padding-block:.4cqh;min-height:10.2cqh}
+#stomach{width:6.5cqw;height:6.5cqw;flex:none}
+#stomachRow>div{flex:1;font-size:2.35cqw}
+#percent{float:right;font-variant-numeric:tabular-nums}
+#fullness{border:var(--line) solid var(--ink);background:#f5e4b6;height:3.6cqh;margin-top:1cqh;border-radius:1cqw;overflow:hidden}
+#fill{display:block;height:100%;background:#ee8151;box-shadow:inset 0 .75cqh #fff6;transition:width .22s}
+#favorites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8cqw}
+#favorites>div{background:#f7e5b8;line-height:1.2;border-radius:1.2cqw;font-size:2.15cqw;display:grid;justify-items:center;padding:.6cqh 0;gap:.4cqh;min-width:0}
+#favorites span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#favorites canvas{width:5.4cqw;height:5.4cqw}
+#bonds{display:grid;flex:1;min-height:0;grid-template-rows:repeat(3,minmax(0,1fr));gap:1.2cqh}
+#bonds>div{background:#dcecd4;border-left:.85cqw solid #479f8a;border-radius:1cqw;display:flex;align-items:center;padding:0 1cqw;gap:1cqw;min-width:0}
+#bonds>div:first-child{background:#ffdf8a;border-color:#df854b}
+#bonds>div:nth-child(3){background:#d9e8f0;border-color:#6297b3}
+#bonds>div.pending{background:transparent;border:1px dashed #ac9d73;color:#695e47;justify-content:center;font-size:2.15cqw}
+#bonds canvas{width:6.65cqw;height:6.65cqw;flex:none}
+#bonds span{display:grid;gap:.55cqh;min-width:0}
+#bonds b,#bonds small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:2.6cqw}
+#bonds small{font-weight:550;font-size:2.23cqw;color:#344d4e}
+#visitActions{position:absolute;right:2.6%;bottom:2.8%;display:flex;gap:1.7cqw}
+#visitActions button{display:grid;justify-items:center;align-content:center;gap:.4cqh;width:16.2cqw;height:17.2cqh;
+ border:var(--line) solid var(--ink);border-radius:2cqw;padding:0;font-size:2.38cqw;font-weight:800;box-shadow:inset 0 -1cqh #dcb677,0 1cqh #13343e44}
+#visitActions #giftBtn{background:#ffdf8a}
+#visitActions #actionsBtn{background:#f8ffdf;box-shadow:inset 0 -1cqh #a9d79f,0 1cqh #13343e44}
+#visitActions canvas{width:5.4cqw;height:5.4cqw}
+#pickList{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#408780 #ece0bb;overscroll-behavior:contain;touch-action:pan-y}
+#pickList button{width:100%;display:flex;align-items:center;gap:1.4cqw;min-height:11.5cqh;white-space:normal;overflow-wrap:anywhere;text-align:left;
+ font-size:2.5cqw;font-weight:700;line-height:1.12;padding:1cqh 1.3cqw;margin:0 0 1.3cqh;border-width:var(--line);background:#fffcf0;box-shadow:inset 0 -3px #ead7a2}
+#pickList button.on{background:#a7e4ce;box-shadow:inset 0 -3px #7eb6a5;opacity:1}
+#pickList button:first-child{background:#d2eee1;box-shadow:inset 0 -3px #9ccbb4}
+#pickList button canvas{flex:none;width:5cqw;height:5cqw}
+#profile #social button{background:#ffebaf}
 #card button:focus-visible,#journal button:focus-visible{outline:3px solid #115687;outline-offset:-4px}
 #game.inVisit #pointer,#game.inVisit #menu,#game.inVisit #hud,#game.inVisit #exitRoom{display:none}
 #alert{position:absolute;top:6px;left:6px;padding:5px 9px;background:#ffc94d;border:2px solid #353d3b}
@@ -79,7 +114,7 @@ body:has(#game:not([hidden])){padding:0;gap:0;min-height:100dvh;justify-content:
 #screen{isolation:isolate;container-type:size;height:min(66.66667vw,100dvh,640px);flex-shrink:0}
 #hud,#exitRoom{position:absolute;top:5px;font-size:clamp(10px,2.4cqw,14px);opacity:.96}
 #hud{left:6px;padding:4px 7px 6px}
-#exitRoom{right:6px}
+#screen #exitRoom{top:auto;right:auto;bottom:0;left:43.3333%;width:13.3333%;height:15%;padding:0;background:none;border:0;box-shadow:none}
 #alert{top:39px;font-size:12px;max-width:76%}
 body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;transform:translateX(-50%);pointer-events:none;width:max-content;max-width:85%;background:#17323fef;border-radius:6px;padding:5px 9px;font-size:12px}
 #msg:empty{display:none}
@@ -137,17 +172,39 @@ body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;tra
 <div id="pointer" hidden></div>
 <button id="hud" aria-controls="journal" title="Noticias y cocina"></button>
 <div id="card" role="dialog" aria-modal="true" aria-labelledby="cardName" hidden>
-  <button id="cardClose" aria-label="Volver a la isla">‹</button>
+  <div id="stage">
+    <canvas id="scenery" width="304" height="320" aria-hidden="true"></canvas>
+    <span id="place"></span>
+    <div id="thought" aria-live="polite"></div>
+    <canvas id="fullBody" width="160" height="208" aria-label="Apariencia y ropa actual"></canvas>
+    <div id="reply" role="status" hidden></div>
+    <div id="visitActions">
+      <button id="giftBtn" aria-controls="drawer"><canvas id="giftPic" width="16" height="16" aria-hidden="true"></canvas>Regalar</button>
+      <button id="actionsBtn" aria-controls="drawer"><canvas id="listPic" width="16" height="16" aria-hidden="true"></canvas>Acciones</button>
+    </div>
+  </div>
+  <button id="cardClose" aria-label="Volver a la isla">×</button>
   <section id="profile">
-    <b id="cardName"></b>
-    <div id="thought"></div><div id="info"></div>
-    <div id="social"></div>
-    <div id="reply" role="status"></div>
+    <header><b id="cardName" dir="auto"></b><small id="nature"></small></header>
+    <div id="summary">
+      <div id="stomachRow"><canvas id="stomach" width="20" height="20" aria-hidden="true"></canvas>
+        <div><b>Saciedad <span id="percent"></span></b>
+          <div id="fullness" role="meter" aria-label="Saciedad" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
+        </div>
+      </div>
+      <h3>Favoritos</h3><div id="favorites"></div>
+      <h3>Mejores relaciones</h3><div id="bonds"></div>
+    </div>
+    <div id="drawer" hidden>
+      <h3 id="drawerTitle"></h3>
+      <div id="pickList">
+        <div id="choices" role="group" aria-label="Opciones"></div>
+        <div id="social" role="group" aria-label="Interacciones"></div>
+      </div>
+    </div>
   </section>
-  <div id="stage"><canvas id="fullBody" width="160" height="208" aria-label="Aspecto y conjunto actual"></canvas></div>
-  <div id="choices" role="group" aria-label="Acciones"></div>
 </div>
-<button id="exitRoom" aria-label="Salir al mapa" hidden>‹ Isla</button>
+<button id="exitRoom" aria-label="Salir al mapa por el tapete" hidden></button>
 <button id="alert" hidden></button>
 <div id="plan" hidden><button id="cancelPlan">Cancelar</button><button id="confirmPlan">Colocar</button></div>
 <div id="list" role="group" aria-label="Vecinos o materiales" hidden></div>

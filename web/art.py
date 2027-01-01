@@ -16,8 +16,7 @@ if packs.is_dir():
     for p in packs.rglob('*.png'):
         if '16x16' in p.parts and 'Character_Generator' in p.parts:
             files.setdefault(p.name, p)
-        elif '16x16_' in p.name and 'Doormat' in p.name:
-            files.setdefault(p.name, p)
+
 
 
 def load(name):
@@ -84,8 +83,6 @@ def room(wall, floor, furniture):
         # The furniture's shadow is painted solid; let the room's own floor show through it.
         piece.putdata([SHADE if px == SHADOW else px for px in piece.getdata()])
         picture.alpha_composite(piece, (centre - piece.width // 2, bottom - piece.height))
-    picture.paste((107, 65, 40, 255), (104, 146, 136, 160))  # door
-    picture.paste((214, 176, 110, 255), (108, 150, 132, 156))
     return picture
 
 
@@ -204,7 +201,6 @@ def collect():
     add('workshop', single('Villas', 'Tree_House_House_1'))
     for kind, design in ROOMS.items():
         add(f'room{kind}', room(*design), trim=False)
-    add('mat', single('Villas', 'Villa_Doormat_1'))
     # Do not substitute pre-dressed sheets: they tie clothing to appearance.
     character_layers(add)
     return art

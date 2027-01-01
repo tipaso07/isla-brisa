@@ -129,6 +129,9 @@ API(isla_state) const char* isla_state() {
         if (i) s += ',';
         s += num(t.presents(i));
     }
+    const auto ids = [&](const std::array<int,3>& v) {
+        return "[" + num(v[0]) + "," + num(v[1]) + "," + num(v[2]) + "]";
+    };
     s += "],\"people\":[";
     for (int i = 0; i < t.size(); ++i) {
         const Character& c = t.character(i);
@@ -136,6 +139,13 @@ API(isla_state) const char* isla_state() {
         if (i) s += ',';
         s += "{\"name\":";
         quote(s, c.profile.name);
+        s += ",\"favorites\":" + ids(t.favorites(i)) + ",\"closest\":" + ids(t.closest(i));
+        s += ",\"reactions\":[";
+        for (int n = 0; n < kFoodCount + static_cast<int>(t.recipes().size()); ++n) {
+            if (n) s += ',';
+            s += num(t.reaction(i, n));
+        }
+        s += "]";
         s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
              ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
              ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) +

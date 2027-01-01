@@ -92,7 +92,9 @@ function refresh(advanced = false, stored = null) {
 
 // Opening a panel never starts a movement, consumes news or writes to storage.
 function renderView() {
-  draw(); panel(); list(); planButtons();
+  if ((!visiting() && !(editing && selected === editing.id)) ||
+      (inside >= 0 && !state.objects.some(o=>o[0]===inside))) draw();
+  panel(); list(); planButtons();
 }
 function hud() {
   const need = [200, 600][state.level - 1];
@@ -163,8 +165,8 @@ function person(x, y, p, facing = 'down', walking = false) {
 }
 
 const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop', 'fountain'][kind]];
-function building([id, kind, ox, oy]) {
-  const it = itemOf(kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
+function building([id, kind, ox, oy], focus = cam) {
+  const it = itemOf(kind), x = (ox - focus.x) * T, y = (oy - focus.y) * T;
   const image = spriteOf(id, kind);
   if (image) { // standing on the bottom edge of its cells, centred
     const left = x + it[4] * T / 2 - image.width, top = y + it[5] * T - image.height * 2;
@@ -306,23 +308,21 @@ const SPOTS = { // [x, y, what someone doing that is thinking]
   6: [[50, 126, 'Manos a la obra'], [132, 100, 'Mediré dos veces'], [320, 100, 'Quiero viajar'], [392, 220, '¿Y mi llave?'], [230, 180, '¡Tengo una idea!']],
 };
 const indoor = new Map();
-const MAT = { x: 208, y: 284, w: 64, h: 36 };
-const onMat = (x,y) =>
-  (x >= MAT.x && x < MAT.x+MAT.w && y >= MAT.y && y < MAT.y+MAT.h) ||
-  (art.mat && x >= 224 && x < 256 && y >= 256 && y < MAT.y);
+const MAT = {x:208, y:272, w:64, h:48};
+const onMat = (x,y) => x>=MAT.x && x<MAT.x+MAT.w && y>=MAT.y && y<MAT.y+MAT.h;
 const atDoor = i => moves[i]?.entering && (pausedAt ?? performance.now()) - tickedAt < STEP * 0.78;
+// An original 16 x 16 woven rug. One tiny pattern, shared by every interior.
+const weave = [
+  '................','................','................','................',
+  '.s.s..s..s..s.s.','kbbbbbbbbbbbbbbk','kbyyyyyyyyyyyybk','kbbybbbbbbbbybbk',
+  'kbtttttwwtttttbk','kbttttwwwwttttbk','kbtttwwttwwtttbk','kbwwwwttttwwwwbk',
+  'kbbybbbbbbbbybbk','kbyyyyyyyyyyyybk','kbbbbbbbbbbbbbbk','.s.s..s..s..s.s.'
+];
 function drawMat() {
-  // The supplied Doormat image is an upright 16 by 32 doorway, not a floor tile.
-  if (art.mat) ctx.drawImage(art.mat, 224, 256, 32, 64);
-  else {
-    // Woven doormat for the no-pack build.
-    for (let row = 0; row < 8; ++row) {
-      rect(210, 287 + row * 4, 60, 4, ['#754635','#ffc677','#b35a34','#df8042'][row % 4]);
-      for (const x of [206, 270]) rect(x, 287 + row * 4, 4, 2, '#f8ce82');
-    }
-  }
-  for (let n = 0; n < 3; ++n) for (const side of [-1, 1])
-    rect(238 + side * n * 4, 307 - n * 4, 4, 4, '#fff5b3');
+  const dyes = {s:'#fbe3ae',k:'#493345',b:'#97503e',y:'#ffbc55',t:'#1c8585',w:'#fff6c4'};
+  weave.forEach((row,y) => {
+    for (let x=0;x<16;x++) if (dyes[row[x]]) rect(MAT.x+4*x,256+4*y,4,4,dyes[row[x]]);
+  });
 }
 let drawnAt = 0;
 function liveIndoors(kind, people) {
@@ -409,14 +409,37 @@ function speech(text, x, y) {
   });
 }
 const night = () => state.hour % 24 >= 22 || state.hour % 24 < 7;
-function drawRoom(house) {
-  const kind = house[1], it = ITEMS.find(i => i[3] === kind), room = art['room' + kind];
-  ctx.setTransform(2, 0, 0, 2, 0, 0);
-  if (room) ctx.drawImage(room, 0, 0, 480, 320);
-  else {
-    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da');
-    label(it[0] + ' por dentro', 240, 36, '#17323f');
+// Share the same room between the normal view and the visitor camera.
+function roomSurface(kind) {
+  const room = art['room' + kind];
+  if (room) return ctx.drawImage(room, 0, 0, 480, 320);
+  // The no-pack build still has a recognisable, furnished interior.
+  const wall = {2:'#f0b69c',3:'#99d3b2',5:'#f2c06e',6:'#88bdcb'}[kind] || '#acc8bc';
+  rect(0,0,480,320,'#bd8156');
+  for (let y=0;y<320;y+=16)
+    for (let x=-((y/16)%2)*24;x<480;x+=48)
+      rect(x+1,y,47,15,['#e8bb84','#e5ae73','#efc68f'][Math.abs(x/24+y/16)%3]);
+  rect(0,0,480,68,wall);
+  for (let x=0;x<480;x+=16) rect(x,0,2,64,'#fff6cf52');
+  rect(0,62,480,6,'#684741');rect(0,62,480,2,'#fcdfaa');
+  for (const x of [62,368]) {
+    rect(x,14,48,44,'#744e43');rect(x+4,18,40,36,night()?'#35556a':'#93dce7');
+    rect(x+22,18,4,36,'#ffefc7');rect(x,32,48,4,'#ffefc7');rect(x-4,54,56,6,'#ffefc7');
   }
+  for (const x of [126,298]) {
+    rect(x,38,52,42,'#795039');rect(x+3,48,46,21,'#493d39');
+    for(let i=0;i<5;i++) rect(x+6+i*8,52+(i%2)*5,6,17-(i%2)*5,['#ef946b','#b4d9ad','#ffdd85'][i%3]);
+    rect(x-2,36,56,8,'#f6ddaa');
+  }
+  rect(128,140,224,94,'#934e47'); rect(132,144,216,86,'#f0b56b');
+  rect(138,150,204,74,'#bf6854');
+  for(let i=0;i<7;i++) rect(150+i*28,154,12,4,'#fbe4ad');
+}
+
+function drawRoom(house) {
+  const kind = house[1];
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  roomSurface(kind);
   drawMat();
   const people = state.people.map((p, i) => ({ p, i }))
     .filter(e => e.p.inside === inside || indoor.get(e.i)?.room === inside);
@@ -632,7 +655,8 @@ function openEditor(id) {
   $('editor').hidden = false;
   $('newName').value = state.people[id].name;
   $('chips').textContent = '';
-  state.people.forEach((p, i) => {
+  $('chips').hidden = selected >= 0;
+  if (selected < 0) state.people.forEach((p, i) => {
     const b = document.createElement('button');
     if (i === id) b.className = 'on';
     b.setAttribute('aria-label', 'Editar a ' + p.name);
@@ -695,24 +719,87 @@ const visiting = () => !!state?.people[selected] && mode === 'mirar' && tray !==
 
 function switchPage(next = '') {
   page = next;
-  $('reply').textContent = '';
-  $('choices').scrollLeft = 0;
+  feedback('');
+  $('pickList').scrollTop = 0;
 }
 function closeVisit() {
   selected = -1; switchPage(); renderView();
 }
 
 // Display time only: no world tick and no movement of the real actor.
+// A separate camera. Reuse the world renderer, never take a screenshot of the
+// HUD, move a real character, or change the player's camera to set up a visit.
+const VISIT_W = 304, VISIT_H = 320;
+let backdrop = '', idlePose = '', iconsReady = false;
+function visitPlace(p) {
+  if (p.away) return {type:'trip'};
+  const house = p.inside >= 0 && state.objects.find(o=>o[0] === p.inside);
+  if (house) {
+    const a = indoor.get(selected);
+    return {type:'room',kind:house[1],id:house[0],focus:a?.room===p.inside ? a.x+16 : 240};
+  }
+  return {type:'map',x:p.x,y:p.y};
+}
+function visitBackground(p) {
+  const place = visitPlace(p);
+  const key = JSON.stringify([selected,place,state.w,state.h]);
+  if (backdrop === key) return;
+  const c = $('scenery').getContext('2d'), old = ctx;
+  c.save();
+  try {
+    ctx = c;
+    c.imageSmoothingEnabled = false;
+    c.setTransform(1,0,0,1,0,0);
+    if (place.type === 'room') {
+      // Keep the resident's side of the room in view, but not the exit mat.
+      const left = Math.max(0, Math.min(328, Math.round(place.focus-76)));
+      c.translate(-2*left,0);
+      roomSurface(place.kind);
+    } else if (place.type === 'trip') {
+      for (let y=0; y<10; ++y) for (let x=0; x<10; ++x)
+        ocean(-6-x,-y-6,x*T,y*T);
+    } else {
+      // Keep the real tile under their feet. A foreground tree must never
+      // cover the face; draw context, not neighbours, UI, or thought markers.
+      const ox=place.x-4.25, oy=place.y-6.5;
+      for (let y=Math.floor(oy); y<oy+VISIT_H/T; ++y)
+        for (let x=Math.floor(ox); x<ox+VISIT_W/T; ++x)
+          ground(x,y,(x-ox)*T,(y-oy)*T);
+      state.objects.slice().sort((a,b) => a[3]+itemOf(a[1])[5]-b[3]-itemOf(b[1])[5])
+        .forEach(o => {
+          const it = itemOf(o[1]), y = o[3]+it[5];
+          if (o[2]>ox+10 || o[2]+it[4]<ox || y<oy || o[3]>oy+12) return;
+          if (y>place.y+1 && o[2]<=place.x+1 && o[2]+it[4]>place.x-1) return;
+          building(o,{x:ox,y:oy});
+        });
+    }
+    // A quiet pool of warm light behind the visitor; keep the pixel edges.
+    c.setTransform(1,0,0,1,0,0);
+    for (let y=0;y<7;y++) {
+      c.fillStyle='rgba(255,245,197,'+(7-y)*.032+')';
+      c.fillRect(0,y*18,VISIT_W,18);
+    }
+    if (night()) { c.fillStyle='#23265333'; c.fillRect(0,0,VISIT_W,VISIT_H); }
+    $('place').textContent = place.type==='room' ? itemOf(place.kind)[0] :
+      place.type==='trip' ? 'De viaje' : ['Pradera','Camino','Orilla','Playa'][islandTile(p.x,p.y)];
+    backdrop = key;
+  } finally { c.restore(); ctx = old; }
+}
+
 function drawVisitor() {
   const p = state.people[selected];
   if (!p) return;
+  visitBackground(p);
   const c = $('fullBody').getContext('2d');
   const sheet = sheetOf(p);
   const frame = Math.floor(performance.now() / 280) % 12;
   const lift = frame === 3 || frame === 4 || frame === 9 ? -2 : 0;
+  const pose = [selected,p.look,p.outfit,lift,!!sheet].join('/');
+  if (pose === idlePose) return;
+  idlePose = pose;
   c.imageSmoothingEnabled = false;
   c.clearRect(0, 0, 160, 208);
-  c.fillStyle = '#598866';
+  c.fillStyle = '#18333959';
   for (const [x, y, w] of [[36,185,88],[26,188,108],[30,193,100],[44,197,72]])
     c.fillRect(x,y,w,4);
   if (sheet) {
@@ -732,55 +819,179 @@ const needsYou = () => {
   return state.people.findIndex(p => p.worried && !p.away);
 };
 // Rebuilt only when what it shows changes, so taps are not lost.
+// Compact pixel icons. All symbols use integer canvas coordinates; no emoji fonts.
+function pixels(c, grid, colours, top=0) {
+  grid.forEach((line,y) => {
+    for (let x=0;x<line.length;x++) {
+      const colour=colours[line[x]];
+      if (colour) {c.fillStyle=colour; c.fillRect(x,top+y,1,1);}
+    }
+  });
+}
+function visitIcons() {
+  const colours={k:'#24383c',r:'#df5f4c',l:'#ff9260',y:'#ffca52',t:'#2e9a88',w:'#fffcea'};
+  pixels($('giftPic').getContext('2d'),[
+    '...kkk....kkk...','..kllrk..kllrk..','..klwlrkkrwlrk..','..krrrkkkkrrrk..',
+    '.kkkkkkkkkkkkkk.','.kyyyykllkyyyyk.','.kyyyyklrkyyyyk.','.kkkkkkkkkkkkkk.',
+    '..kwwyklrkyywk..','..kwwwklrkyywk..','..kwwwklrkyywk..','..kwwwklrkyywk..',
+    '..kyyykrrkyyyk..','..kkkkkkkkkkkk..'],colours,1);
+  pixels($('listPic').getContext('2d'),[
+    '.....kkkkkk.....','..kkktyyyytkkk..','..ktkkyyyykkwk..','..ktwkkkkkkwwk..',
+    '..ktwwwwwwwwwk..','..ktwttwkkkkwk..','..ktwwwwwwwwwk..','..ktwttwkkkkwk..',
+    '..ktwwwwwwwwwk..','..ktwttwkkkkwk..','..ktwwwwwwwwwk..','..ktwwwwwwwwwk..',
+    '..kttttttttttk..','..kkkkkkkkkkkk..'],colours,1);
+}
+function paintStomach(value) {
+  const c=$('stomach').getContext('2d');
+  c.clearRect(0,0,20,20);
+  const shape=['......###...........','......#o#...........','......#o#..####.....',
+    '......#o###oooo##...','......#oooooooooo#..','.......##ooooooooo#.','........#ooooooooo#.',
+    '.........#oooooooo#.','.........#oooooooo#.','........#ooooooooo#.','.....###ooooooooo#..',
+    '...##oooooooooooo#..','..#ooooo##oooooo#...','..#oo###..######....','..#oo#..............',
+    '..####..............'];
+  shape.forEach((line,y)=>pixels(c,[line],{'#':'#263e41',o:y>=16-Math.ceil(value*16/100)?'#fa895c':'#fffdf1'},2+y));
+  $('fill').style.width=value+'%';
+  $('fullness').setAttribute('aria-valuenow',String(value));
+  $('percent').textContent=value+'%';
+}
+const foodArt = [
+  ['...wwww...','..wwwwww..','.wwwwwwww.','ktkkkkkktk','.tttwwttt.','..tttttt..','...kkkk...'],
+  ['..w..w.w..','...w..w...','.kkkkkkkk.','kyyryygryk','krrrrrrrrk','.krrwwrrk.','..kkkkkk..'],
+  ['..bbbbbb..','.bwwwwwwb.','bwwwwwwwwb','bbwwwwwwbb','.bwwwwwwb.','.bwwwwwwb.','.bbbbbbbb.'],
+  ['.....ggg..','....bg....','..rrbrrr..','.rwrrrrrr.','.rrrrrrrr.','.rrrrrrrr.','..rrr.rr..'],
+  ['.bbbbbbbb.','.byyyyyyb.','..ryyryy..','..yyygry..','...yrgy...','...yyy....','....y.....'],
+  ['.gg..gggg.','ggwrggwggr','.rggrgggg.','wwwwwwwwww','.tttttttt.','..ttwwtt..','...kkkk...'],
+  ['...pppp...','..pwpppp..','..pppppp..','.wwwwwwww.','..bbybyb..','...bybb...','....bb....'],
+  ['.....tt...', '..ttttt..t','.twttttttt','twkwtttttt','.wwwttt..t','..tttt....'],
+  ['....bbbb..','...byyyyb.','..byyybyyb','..byyyybb.','.bbbbb....','ww........','ww........'],
+  ['..yyyyyyy.','.yyryggyy.','yygryryryy','wwwwwwwwww','.tttttttt.','..ttwwtt..','...kkkk...'],
+  ['......yy..','....yyyyy.','..yyybbyy.','.yyyyyyyyy','.ybyyyybby','.yyyyyyyyy','.bbbyyyyyb'],
+  ['.....gr...','....wrw...','...wwwww..','..wpppppw.','.wwwwwwwww','.ppppppppp','.yyyyyyyyy']
+];
+function foodIcon(food) {
+  const [canvas,c]=canvasOf(12);
+  const palette={r:'#c84944',p:'#ef86a2',w:'#fff9ec',y:'#ffbc40',b:'#ac592c',k:'#313f40',t:'#289998',g:'#469354'};
+  const rows = food < 0 ? ['..kkkkkk..','.kk....kk.','......kk..','....kkk...','....kk....','..........','....kk....'] :
+    foodArt[food] || ['....kk....','...kyyk...','..kkwwkk..','.kwwwwwwk.','ktkkkkkktk','.tttttttt.','..kkkkkk..'];
+  for (const [x,y] of [[0,2],[2,2],[1,1],[1,3],[1,2]]) {
+    c.save(); c.translate(x,y);
+    pixels(c,rows,x===1 && y===2 ? palette : Object.fromEntries(Object.keys(palette).map(k=>[k,food<0?'#f9dca2':'#443a3a'])));
+    c.restore();
+  }
+  return canvas;
+}
+function node(tag, content) {
+  const el = document.createElement(tag);
+  if (content !== undefined) el.textContent = content;
+  return el;
+}
+function showProfile(p) {
+  $('cardName').textContent = p.name;
+  $('nature').textContent = GROUPS[p.group][0]+' · '+level(p.happiness,['Desanimado','Bien','Feliz']);
+  paintStomach(100-p.hunger);
+  const foods=FOODS.concat(state.recipes), favorites=$('favorites');
+  favorites.textContent='';
+  for(let i=0; i<3; i++) {
+    const food=p.favorites?.[i] ?? -1, name=foods[food];
+    const cell=node('div');
+    cell.title=name || 'Dale comidas para descubrir qué le gusta';
+    cell.append(foodIcon(name?food:-1),node('span',name || '?'));
+    favorites.append(cell);
+  }
+  const bonds=$('bonds');
+  bonds.textContent='';
+  // The core supplies the IDs, sorted by this neighbour's own friendship.
+  for(let i=0; i<3; i++) {
+    const other = p.closest?.[i] ?? -1;
+    const friend=state.people[other], row=node('div');
+    const pair=state.pairs.find(x=>(x.a===selected && x.b===other)||(x.a===other && x.b===selected));
+    if (friend && pair) {
+      const data=node('span'), title=node('b',friend.name);
+      const relation = pair.fight ? 'En conflicto' : BONDS[pair.bond];
+      data.append(title,node('small',relation));
+      drawFace(row,friend);
+      row.append(data);
+    } else {
+      row.className='pending';
+      row.textContent = i ? '—' : 'Por conocer';
+    }
+    bonds.append(row);
+  }
+}
+
+function backVisit() {
+  if (!page) return closeVisit();
+  switchPage(page === 'Comida' || page === 'Vestimenta' ? 'Acciones' : '');
+  renderView();
+}
+$('giftBtn').onclick = () => { switchPage('Regalar'); renderView(); };
+$('actionsBtn').onclick = () => { switchPage('Acciones'); renderView(); };
+function feedback(text) {
+  $('reply').textContent = text;
+  $('reply').hidden = !text;
+}
+function mealReaction(id,food) {
+  const n=state.people[id];
+  const score=n.reactions?.[food] ?? 0;
+  const reaction = score===2 ? '¡Me encanta! Es de mis favoritos.' : score===1 ? '¡Qué rico! Me gustó.' :
+    score<0 ? 'Creo que prefiero otra cosa…' : '¡Gracias por la comida!';
+  return reaction + ' Saciedad: ' + (100-n.hunger) + '%.';
+}
+
 function panel() {
   const p = state.people[selected];
   const open = visiting();
-  if (open && pausedAt === null) pausedAt = performance.now();
-  if (!open && pausedAt !== null) {
+  const holdTime = open || (editing && selected === editing.id);
+  if (holdTime && pausedAt === null) pausedAt = performance.now();
+  if (!holdTime && pausedAt !== null) {
     const elapsed = performance.now() - pausedAt;
     tickedAt += elapsed; drawnAt += elapsed;
     pausedAt = null;
   }
   if (cardFor !== selected) { cardFor = selected; switchPage(); }
   const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
-  const key = JSON.stringify([open, selected, urgent, page, state.pantry, state.gifts, p && [p.outfit,p.wardrobe], p && thought(p), p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.away > 0])]);
+  const key = JSON.stringify([open, selected, urgent, page, p && [
+    p.favorites, p.closest, p.hunger, p.happiness, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
+  ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.outfit, x.away > 0])]);
   if (key === shown) return;
   shown = key;
   $('card').hidden = !open;
   $('game').className = open ? 'inVisit' : '';
-  $('cardClose').setAttribute('aria-label', page ? 'Volver al vecino' : 'Volver a la isla');
+  $('cardClose').setAttribute('aria-label', page ? 'Volver al vecino' : inside >= 0 ? 'Volver al interior' : 'Volver a la isla');
   $('alert').hidden = urgent < 0;
   if (urgent >= 0) $('alert').textContent = `! ${state.people[urgent].name} te necesita`;
   $('choices').textContent = '';
-  if (!open) return;
+  if (!open) { backdrop = ''; return; }
+  if (!iconsReady) { visitIcons(); iconsReady = true; }
   drawVisitor();
-  $('cardName').textContent = `${p.name} · ${GROUPS[p.group][0]}`;
-  $('thought').textContent = p.away ? 'Está de viaje. Volverá en unas horas.' : '«' + thought(p) + '»';
-  const bonds = state.pairs.filter(x => (x.a === selected || x.b === selected) && x.bond !== 0 && x.bond !== 2)
-    .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
-  $('info').textContent = [`Hambre: ${level(p.hunger, ['poca', 'algo', 'mucha'])}`,
-    `Ánimo: ${level(p.happiness, ['bajo', 'bien', 'alegre'])}`, ...bonds].join(' · ');
+  showProfile(p);
+  $('thought').textContent = thought(p);
+  $('thought').hidden = !$('thought').textContent;
+  $('summary').hidden = !!page;
+  $('drawer').hidden = !page;
+  $('drawerTitle').textContent = page;
+  $('visitActions').hidden = !!page || !!p.away;
+  $('cardClose').textContent = page ? '‹' : '×';
   const act = (text, action, viewOnly) => button($('social'), text, action, false, false, viewOnly);
   const row = $('choices');
   $('social').textContent = '';
   const option = (name, action, on = false, disabled = false) =>
     button(row, name, action, on, disabled, true);
-  const respond = text => { $('reply').textContent = text; };
   const use = (ok, message, failure) => {
-    if (!ok) return respond(failure);
-    refresh(); save(); respond(message);
+    if (!ok) return feedback(failure);
+    refresh(); save(); feedback(typeof message === 'function' ? message() : message);
   };
-  if (p.away) return;
-  if (!page) {
-    for (const name of ['Comida', 'Vestimenta', 'Regalar'])
-      option(name, () => switchPage(name));
-  } else {
-    option('‹ Volver', () => switchPage());
+  if (p.away || !page) return;
+  option('‹ Volver', backVisit);
+  if (page !== 'Acciones') {
     if (page === 'Comida') {
       FOODS.concat(state.recipes).forEach((name, id) => {
         const qty = state.pantry[id];
-        if (qty > 0) option(name + ' ×' + qty, () =>
-          use(api.isla_feed(selected, id), p.name + ' comió ' + name + '.', 'Ya comió suficiente hoy.'));
+        if (qty > 0) {
+          option(name + ' ×' + qty, () =>
+            use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
+          row.children[row.children.length-1].append(foodIcon(id));
+        }
       });
     } else if (page === 'Vestimenta') {
       WARDROBE.forEach((name, id) => {
@@ -798,9 +1009,12 @@ function panel() {
               'No necesita este regalo ahora.'));
       });
     }
-    if (row.children.length === 1) respond('No hay más artículos disponibles hoy.');
+    if (row.children.length === 1) feedback('No hay más artículos disponibles hoy.');
     return;
   }
+  option('Comida', () => switchPage('Comida'));
+  option('Vestimenta', () => switchPage('Vestimenta'));
+  option('Editar vecino', () => openEditor(selected));
   if (p.worried) act('Escuchar', () => api.isla_worry(selected));
   state.pairs.filter(x => x.a === selected || x.b === selected).forEach(x => {
     const other = state.people[x.a === selected ? x.b : x.a].name;
@@ -817,9 +1031,7 @@ function panel() {
   });
   act('Viajar', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
 }
-$('cardClose').onclick = () => {
-  if (page) { switchPage(); renderView(); } else closeVisit();
-};
+$('cardClose').onclick = backVisit;
 $('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); } };
 
 // A preview is UI state. Only confirming an accepted transaction saves the game.
@@ -1033,7 +1245,8 @@ function zone() {
   if (!state) return '#create';
   if (editing) return '#editor';
   if (screenOpen('journal')) return '#journal';
-  if (visiting()) return '#choices,#social,#cardClose';
+  if (visiting()) return page ? '#choices,#social,#cardClose' :
+    state.people[selected].away ? '#cardClose' : '#giftBtn,#actionsBtn,#cardClose';
   if (plan || origin || (mapControl && mode !== 'mirar')) return '';
   if (toolsOpen) return tray ? '#list' : '#tools,#hud,#alert';
   return '';
@@ -1103,12 +1316,12 @@ function command(key) {
     return;
   }
   if (editing || visiting() || screenOpen('journal')) {
+    if (editing && (key === 'Back' || key === 'Menu')) return closeEditor();
     if (visiting() && (key === 'Prev' || key === 'Next')) {
       const n = state.people.length;
-      goTo((selected+(key === 'Next' ? 1 : -1)+n)%n);
+      selected = (selected+(key === 'Next' ? 1 : -1)+n)%n;
       return renderView();
     }
-    if (editing && (key === 'Menu' || key === 'Back')) return closeEditor();
     return shortcut(key);
   }
   if (key === 'People' && tray === 'edit' && mode !== 'mirar') {
@@ -1159,7 +1372,11 @@ function gamepad() {
 }
 function shortcut(key) {
   if (visiting()) {
-    if (key === 'Back' || key === 'Menu') $('cardClose').onclick();
+    if (key === 'Back' || key === 'Menu') {
+      $('cardClose').onclick();
+      const scope = zone();
+      if (scope) focusControl(focusables(scope)[0]);
+    }
     return;
   }
   if ($('journal').hidden === false) {
@@ -1289,7 +1506,7 @@ function play(stored = null) {
   playing = true;
   let ticks = 0;
   setInterval(() => {
-    if (visiting() || plan || origin) return;
+    if (pausedAt !== null || plan || origin) return;
     api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
   const frame = () => {
     if (!document.hidden) {

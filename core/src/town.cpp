@@ -183,6 +183,7 @@ bool Town::serve(int id, int food) {
     if (food < 0 || food >= kFoodCount + static_cast<int>(recipes_.size()) || pantry_[food] == 0)
         return false;
     if (!feed(id, food)) return false;
+    people_[id].tasted |= 1 << food;
     --pantry_[food];
     return true;
 }
@@ -210,19 +211,58 @@ bool Town::wear(int id, int outfit) {
     return true;
 }
 
+int Town::flavor(const Character& c, int food) const {
+    if (food < kFoodCount) return c.taste[food];
+    const auto& r = recipes_[food - kFoodCount];
+    return clamp(c.taste[r.first] + c.taste[r.second], -2, 2);
+}
+
+int Town::reaction(int id, int food) const {
+    if (!valid(id) || food < 0 || food >= kFoodCount + static_cast<int>(recipes_.size())) return 0;
+    const auto& c = people_[id];
+    return c.tasted & (1 << food) ? flavor(c, food) : 0;
+}
+
+// Higher scores first. Stable ties keep catalogue order (or character ID).
+namespace {
+template<class Score>
+std::array<int,3> topThree(int count, Score score) {
+    std::array<int,3> best{{-1,-1,-1}};
+    for (int i = 0; i < count; ++i) {
+        int candidate = i;
+        for (int& slot : best) {
+            if (slot < 0 || score(candidate) > score(slot)) std::swap(slot, candidate);
+            if (candidate < 0) break;
+        }
+    }
+    return best;
+}
+}
+
+std::array<int,3> Town::favorites(int id) const {
+    auto best = topThree(kFoodCount + static_cast<int>(recipes_.size()),
+                         [&](int food) { return reaction(id, food); });
+    for (int& food : best) if (reaction(id, food) <= 0) food = -1;
+    return best;
+}
+
+std::array<int,3> Town::closest(int id) const {
+    // The relationship is seen from this character, not the island's average.
+    const auto score = [&](int other) {
+        return bond(id, other) == Bond::Strangers ? -101 : friendship(id, other);
+    };
+    auto best = topThree(size(), score);
+    for (int& other : best) if (other >= 0 && score(other) == -101) other = -1;
+    return best;
+}
+
 bool Town::feed(int id, int food) {
     const int foods = kFoodCount + static_cast<int>(recipes_.size());
     if (!valid(id) || food < 0 || food >= foods) return false;
     Character& c = people_[id];
     if (c.away || c.mealsToday >= kMealsPerDay) return false;
     ++c.mealsToday;
-    int taste = 0;
-    if (food < kFoodCount) {
-        taste = c.taste[food];
-    } else {
-        const Recipe& r = recipes_[food - kFoodCount];
-        taste = clamp(c.taste[r.first] + c.taste[r.second], -2, 2);
-    }
+    const int taste = flavor(c, food);
     c.hunger = clamp(c.hunger - 35, 0, 100);
     c.happiness = clamp(c.happiness + 8 * taste, 0, 100);
     xp_ += kMealXp;
@@ -403,10 +443,13 @@ void Town::saveItems(Writer& out) const {
         out.put(c.wardrobe);
         out.put(c.outfit);
     }
+    for (const auto& c : people_) out.put(c.tasted);
+    out.put(8); // a truncated multi-digit food mask could itself be a valid mask
 }
 
 bool Town::loadItems(Reader& in, int version) {
     stock(true);
+    for (auto& c : people_) c.tasted = 0;
     if (version == 6) return in.ok();
     for (int i = 0; i < kFoodCount + static_cast<int>(recipes_.size()); ++i)
         pantry_[i] = static_cast<int>(in.get(0, 2));
@@ -415,6 +458,11 @@ bool Town::loadItems(Reader& in, int version) {
         c.wardrobe = static_cast<int>(in.get(1, (1 << kOutfits) - 1));
         c.outfit = static_cast<int>(in.get(0, kOutfits - 1));
         if (!(c.wardrobe & 1) || !(c.wardrobe & (1 << c.outfit))) return false;
+    }
+    if (version >= 8) {
+        const int count = kFoodCount + static_cast<int>(recipes_.size());
+        for (auto& c : people_) c.tasted = static_cast<int>(in.get(0, (1 << count) - 1));
+        if (in.get(8, 8) != 8) return false;
     }
     return in.ok();
 }

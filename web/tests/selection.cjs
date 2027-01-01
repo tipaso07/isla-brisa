@@ -158,10 +158,15 @@ test('la ficha junta pensamiento y acciones, y la comida se abre dentro',()=>{
   g.tapAt(g.positions()[0]+16,6*32+14);
   assert.equal(g.elements.card.hidden,false);
   const names=()=>g.elements.choices.children.map(b=>b.text);
-  assert.deepEqual(names(),['Comida','Vestimenta','Regalar']);
-  g.elements.choices.children[0].onclick();
+  assert.equal(g.elements.summary.hidden,false);
+  assert.equal(g.elements.drawer.hidden,true);
+  g.elements.actionsBtn.onclick();
+  assert.deepEqual(names(),['‹ Volver','Comida','Vestimenta','Editar vecino']);
+  g.elements.choices.children[1].onclick();
   assert.deepEqual(names(), ['‹ Volver','Arroz ×2','Pan ×1']);assert.deepEqual(g.counts(),[0,2]);
   g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,false);
+  assert.equal(g.run('page'),'Acciones');
+  g.elements.cardClose.onclick();assert.equal(g.elements.summary.hidden,false);
   g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,true);
 });
 
@@ -181,7 +186,7 @@ test('Esc, la puerta y una casa retirada cierran la ficha al salir', () => {
     g.people[0].inside = 17;
     g.run('inside=17;selected=0;refresh()');
     assert.equal(g.elements.card.hidden, false);
-    g.elements.choices.children[0].onclick();
+    g.elements.giftBtn.onclick();
     if (exit !== 'retirada') {
       const esc = () => g.events.keydown({ key: 'Escape', target: {closest: () => null} });
       esc(); assert.equal(g.run('page'), ''); assert.equal(g.run('selected'),0);
@@ -260,16 +265,16 @@ test('armario personal: regalar no viste, cambiar no modifica el look', () => {
   g.run('selected=0;renderView()');
   const buttons=()=>g.elements.choices.children;
   const names=()=>buttons().map(b=>b.text);
-  buttons()[1].onclick();
+  g.elements.actionsBtn.onclick();buttons()[2].onclick();
   assert.deepEqual(names(), ['‹ Volver','Inicial']);
-  buttons()[0].onclick();
-  buttons()[2].onclick();
+  buttons()[0].onclick();buttons()[0].onclick();
+  g.elements.giftBtn.onclick();
   assert.match(names()[1], /Cielo/);
   g.run('api.isla_give=(i,k)=>{if(i!==0||k!==0) throw Error();return true}');
   g.people[0].wardrobe=3;g.data.gifts[0]=0;
   buttons()[1].onclick();
   assert.ok(!names().some(name=>name.includes('Cielo')));
-  buttons()[0].onclick();buttons()[1].onclick();
+  buttons()[0].onclick();g.elements.actionsBtn.onclick();buttons()[2].onclick();
   assert.deepEqual(names(), ['‹ Volver','Inicial','Cielo']);
   assert.equal(g.people[0].outfit,0);
   g.run('api.isla_wear=(i,k)=>i===0&&k===1');
@@ -277,7 +282,7 @@ test('armario personal: regalar no viste, cambiar no modifica el look', () => {
   assert.equal(g.run('state.people[0].look'),0);
   assert.equal(g.run('state.people[0].outfit'),1);
   g.run('selected=1;renderView()');
-  buttons()[1].onclick();
+  g.elements.actionsBtn.onclick();buttons()[2].onclick();
   assert.deepEqual(names(), ['‹ Volver','Inicial']);
   assert.deepEqual(g.counts(),[2,4]);
 });
@@ -343,4 +348,90 @@ test('teclado del mando escribe, borra, confirma y permite cancelar sin cambiar 
   assert.equal(g.run('targetName.value'),'Lia');
   g.run('openKeys(targetName)');key('a');g.run("command('Back')");
   assert.equal(g.run('targetName.value'),'Lia');
+});
+
+test('la visita encuadra la casa o el terreno real sin cambiar la cámara del mapa',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=17;
+  g.data.tiles='3'.repeat(1200);
+  g.run('refresh(); cam={x:1,y:2}; zoom=2; selected=0; renderView()');
+  assert.equal(g.elements.place.text,'Casa');
+  assert.equal(g.run('visitPlace(state.people[0]).id'),17);
+  g.run('selected=1;renderView()');
+  assert.equal(g.elements.place.text,'Playa');
+  assert.equal(g.run('ctx===canvas.getContext("2d") && cam.x===1 && cam.y===2 && zoom===2'),true);
+  g.people[0].away=5;
+  g.run('selected=0;refresh()');
+  assert.equal(g.elements.place.text,'De viaje');
+  assert.equal(g.elements.visitActions.hidden,true);
+});
+
+test('al comer cambian la saciedad y los gustos de ese vecino, no los del otro',()=>{
+  const g=game(), el=g.elements;
+  g.run('selected=0;renderView()');
+  assert.equal(el.percent.text,'80%');
+  assert.equal(el.favorites.children[0].children[1].text,'?');
+  el.actionsBtn.onclick(); el.choices.children[1].onclick();
+  g.run('api.isla_feed=(i,food)=>i===0 && food===0');
+  Object.assign(g.people[0],{hunger:0, favorites:[0,-1,-1], reactions:[2]});
+  g.data.pantry[0]--;
+  el.choices.children[1].onclick();
+  assert.equal(el.fill.style.width,'100%');
+  assert.equal(el.favorites.children[0].children[1].text,'Arroz');
+  assert.match(el.reply.text,/encanta.*100%/);
+  g.run('selected=1;renderView()');
+  assert.equal(el.percent.text,'80%');
+  assert.equal(el.favorites.children[0].children[1].text,'?');
+  assert.equal(el.reply.hidden,true);
+  assert.deepEqual(g.counts(),[1,3]);
+});
+
+test('el perfil respeta el orden del núcleo, sin inventar amigos para llenar el top',()=>{
+  const g=game();
+  g.people[1].closest=[0,-1,-1];
+  g.data.pairs=[{a:0,b:1,bond:3,confess:-1}];
+  g.run('selected=1;refresh()');
+  const rows=g.elements.bonds.children;
+  assert.equal(rows.length,3);
+  assert.equal(rows[0].children[1].children[0].text,g.people[0].name);
+  assert.equal(rows[0].children[1].children[1].text,'amigos');
+  assert.equal(rows[1].children.length,0);
+  assert.equal(rows[2].children.length,0);
+});
+
+test('solo la parte visible del tapete de 16 por 16 sirve de salida',()=>{
+  const g=game();
+  assert.equal(g.run('weave.length===16 && weave.every(row=>row.length===16)'),true);
+  assert.equal(g.run('onMat(240,300) && !onMat(240,256) && !onMat(277,300)'),true);
+});
+
+test('editar desde Acciones mantiene la pausa y vuelve al mismo vecino con su ropa',()=>{
+  const g=game(), el=g.elements;
+  g.people[0].outfit=1;
+  g.run('let steps=0; api.isla_tick=()=>steps++; play(); selected=0; renderView()');
+  el.actionsBtn.onclick();
+  el.choices.children[3].onclick();
+  assert.equal(el.chips.hidden,true);
+  assert.equal(el.card.hidden,true);
+  assert.equal(g.run('editing.id'),0);
+  g.tick(); el.cancelEdit.onclick();
+  assert.equal(g.run('steps'),0);
+  assert.equal(el.card.hidden,false);
+  assert.equal(g.run('selected'),0);
+  assert.equal(g.run('state.people[0].outfit'),1);
+  assert.equal(g.run('page'),'Acciones');
+  g.run("command('Back');command('Back')");
+  g.tick();assert.equal(g.run('steps'),1);
+});
+
+test('no se consume ni guarda un plato rechazado',()=>{
+  const g=game(),el=g.elements;
+  g.run('selected=0;renderView();api.isla_feed=()=>false');
+  el.actionsBtn.onclick(); el.choices.children[1].onclick();
+  el.choices.children[1].onclick();
+  assert.equal(el.reply.hidden,false);
+  assert.equal(el.percent.text,'80%');
+  assert.equal(g.run('state.pantry[0]'),2);
+  assert.deepEqual(g.counts(),[0,2]);
 });

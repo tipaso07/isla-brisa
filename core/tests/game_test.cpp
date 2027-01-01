@@ -41,8 +41,18 @@ static void belongings() {
     CHECK(!restored.load(saved.substr(0, saved.size() - 2)));
     CHECK(restored.save() == saved);
 
+    CHECK(restored.town().character(0).tasted == 1);
+    CHECK(restored.town().character(1).tasted == (1 | (1 << kFoodCount)));
+    auto v7 = saved;
+    for (int i = 0; i <= town.size(); ++i)
+        v7.erase(v7.rfind(' ', v7.size() - 2) + 1);
+    v7[0] = '7';
+    CHECK(restored.load(v7));
+    CHECK(restored.town().character(0).tasted == 0);
+    CHECK(restored.town().character(0).outfit == 1);
+    CHECK(restored.town().portions(0) == 0);
     // The old version ends immediately after the last walker.
-    auto old = saved;
+    auto old = v7;
     for (int i = 0; i < kFoodCount + 1 + kGifts + 2 * town.size(); ++i)
         old.erase(old.rfind(' ', old.size() - 2) + 1);
     old[0] = '6';
@@ -56,7 +66,33 @@ static void belongings() {
     CHECK(restored.wear(0, 0) && !restored.wear(0, 1));
 }
 
+static void visitProfile() {
+    Town t(37);
+    for (const char* n : {"Ema","Teo","Ana","Luz","Max"}) CHECK(t.add({n}) >= 0);
+    int liked = -1, disliked = -1;
+    for (int i = 0; i < kFoodCount; ++i) {
+        if (t.character(0).taste[i] == 2) liked = i;
+        if (t.character(0).taste[i] == -2) disliked = i;
+    }
+    CHECK(liked >= 0 && disliked >= 0);
+    CHECK(t.favorites(0)[0] == -1 && t.reaction(0, liked) == 0);
+    CHECK(t.serve(0, disliked) && t.favorites(0)[0] == -1);
+    CHECK(t.serve(0, liked) && t.favorites(0)[0] == liked);
+    CHECK(t.reaction(0, liked) == 2 && t.reaction(0, disliked) == -2);
+    CHECK(t.favorites(1)[0] == -1 && t.favorites(0)[1] == -1);
+    CHECK(t.closest(0)[0] == -1);
+    for (int j = 1; j < 5; ++j) CHECK(t.chat(0, j));
+    const auto friends = t.closest(0);
+    CHECK(friends[0] > 0 && friends[1] > 0 && friends[2] > 0);
+    CHECK(friends[0] != friends[1] && friends[0] != friends[2] && friends[1] != friends[2]);
+    for (int i = 1; i < 3; ++i)
+        CHECK(t.friendship(0, friends[i - 1]) >= t.friendship(0, friends[i]));
+    for (int j = 1; j < 5; ++j) CHECK(t.friendship(0, friends[2]) >= t.friendship(0, j) ||
+                                       friends[0] == j || friends[1] == j);
+}
+
 int main() {
+    visitProfile();
     belongings();
     Game g(3);
     CHECK(g.map().xp() == 0);
@@ -113,6 +149,11 @@ int main() {
     CHECK(visits > 0);
     CHECK(g.town().bond(0, 1) != Bond::Strangers);
 
+    const auto top = g.town().closest(0);
+    CHECK(top[0] != -1 && top[0] != 0);
+    if (top[1] >= 0)
+        CHECK(top[1] != top[0] && g.town().friendship(0,top[1]) <= g.town().friendship(0,top[0]));
+    CHECK(top[2] == -1);
     const std::string data = g.save();
     Game other(99);
     CHECK(other.load(data));

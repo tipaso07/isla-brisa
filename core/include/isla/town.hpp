@@ -58,6 +58,7 @@ struct Character {
     int away = 0;           // hours left on a trip; 0 means on the island
     bool travelled = false; // one trip per day
     std::array<int, kFoodCount> taste{}; // -2 hates .. 2 loves
+    int tasted = 0; // bits for served foods, including player recipes
 };
 
 // A new dish mixes two base foods.
@@ -99,6 +100,9 @@ public:
     bool serve(int id, int food);
     bool give(int id, int gift);
     bool wear(int id, int outfit);
+    int reaction(int id, int food) const; // only reveals dishes already served
+    std::array<int,3> favorites(int id) const;
+    std::array<int,3> closest(int id) const;
     int portions(int food) const { return pantry_.at(food); }
     int presents(int gift) const { return gifts_.at(gift); }
     void saveItems(Writer& out) const;
@@ -130,6 +134,7 @@ public:
     bool load(Reader& in);
 
 private:
+    int flavor(const Character& c, int food) const;
     struct Link {
         int friendship = 0;
         int romance = 0;
