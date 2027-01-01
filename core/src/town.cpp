@@ -12,6 +12,11 @@ constexpr int kMilestoneXp = 50;
 
 int clamp(int v, int low, int high) { return std::max(low, std::min(v, high)); }
 
+bool sameRecipe(const Recipe& r, const std::string& name, int first, int second) {
+    return r.name == name && ((r.first == first && r.second == second) ||
+                             (r.first == second && r.second == first));
+}
+
 bool validSlider(int v) { return v >= 1 && v <= 8; }
 
 } // namespace
@@ -206,10 +211,14 @@ bool Town::travel(int id) {
 }
 
 int Town::invent(const std::string& name, int first, int second) {
-    if (static_cast<int>(recipes_.size()) >= kMaxRecipes || name.empty() || name.size() > 20 ||
+    if (name.empty() || name.size() > 20 ||
         first < 0 || first >= kFoodCount || second < 0 || second >= kFoodCount || first == second) {
         return -1;
     }
+    for (const Recipe& r : recipes_) {
+        if (sameRecipe(r, name, first, second)) return kDuplicateRecipe;
+    }
+    if (static_cast<int>(recipes_.size()) >= kMaxRecipes) return -1;
     recipes_.push_back({name, first, second});
     return kFoodCount + static_cast<int>(recipes_.size()) - 1;
 }
@@ -417,7 +426,13 @@ bool Town::load(Reader& in) {
         r.name = in.text();
         r.first = in.get(0, kFoodCount - 1);
         r.second = in.get(0, kFoodCount - 1);
-        recipes_.push_back(r);
+        // Earlier v6 saves may contain repeated dishes. Only base foods have
+        // persistent taste slots, so compacting recipes does not shift any saved IDs.
+        if (std::none_of(recipes_.begin(), recipes_.end(), [&](const Recipe& old) {
+                return sameRecipe(old, r.name, r.first, r.second);
+            })) {
+            recipes_.push_back(r);
+        }
     }
     for (int a = 0; a < size() && in.ok(); ++a) {
         for (int b = 0; b < size(); ++b) {

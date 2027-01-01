@@ -1,6 +1,13 @@
 // Screen and controls only: every game rule lives in core/ (C++).
-const KEY = 'isla-brisa-v2', T = 32, WIDTH = 960, HEIGHT = 640, ZOOMS = [1, 1.5, 2, 3];
-let zoom = 1.5;
+const KEY = 'isla-brisa-v2', T = 32, WIDTH = 960, HEIGHT = 640;
+let zoom = 1.5, playing = false;
+// Reserve one tile of ocean around the largest view. Even tile sizes keep
+// half-tile shoreline segments aligned with whole pixels.
+function overview(map) {
+  const pixels = Math.min(T, WIDTH / (map.w + 2), HEIGHT / (map.h + 2));
+  return 2 * Math.floor(pixels / 2) / T;
+}
+const zoomStops = () => [overview(state), 1.5, 2, 3];
 const viewW = () => WIDTH / (T * zoom), viewH = () => HEIGHT / (T * zoom);
 const GROUPS = [['Tranqui', '#3f9d5a'], ['Chispa', '#e8b51e'], ['Líder', '#d9483f'], ['Soñador', '#3b72c4']];
 const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigos', 'pareja'];
@@ -33,7 +40,23 @@ function read(pointer) {
 }
 const say = text => { $('msg').textContent = text; };
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), data: read(api.isla_save()) })); return true; } catch (e) { return false; }
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      at: Date.now(), data: read(api.isla_save()),
+      camera: { zoom, x: cam.x, y: cam.y }, news: log
+    }));
+    return true;
+  } catch (e) { return false; }
+}
+
+// Optional web data, independent of the v6 simulation. Restore only on load.
+function restoreView(stored) {
+  const c = stored.camera;
+  if (c && zoomStops().includes(c.zoom) && Number.isFinite(c.x) && Number.isFinite(c.y)) {
+    zoom = c.zoom;
+    cam = { x: c.x, y: c.y };
+  }
+  log = Array.isArray(stored.news) ? stored.news.filter(s => typeof s === 'string').slice(0, 6) : [];
 }
 
 function newsText([type, a, b]) {
@@ -44,8 +67,11 @@ function newsText([type, a, b]) {
     `${n(a)} tiene una preocupación`, `${n(a)} se fue de viaje`, `${n(a)} volvió de su viaje`][type];
 }
 // Read the core only on start, a tick or a gameplay action. It also drains news.
-function refresh(advanced = false) {
+function refresh(advanced = false, stored = null) {
+  const wasOverview = state && zoom === overview(state);
   state = JSON.parse(read(api.isla_state()));
+  if (stored) restoreView(stored);
+  else if (wasOverview) zoom = overview(state);
   track(advanced);
   state.news.forEach(e => log.unshift(newsText(e)));
   log = log.slice(0, 6);
@@ -237,7 +263,8 @@ function clampCam() {
 }
 function setZoom(step, focus = {x: WIDTH / 2, y: HEIGHT / 2}) {
   if (inside >= 0) return;
-  const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + step))];
+  const stops = zoomStops();
+  const next = stops[Math.max(0, Math.min(stops.length - 1, stops.indexOf(zoom) + step))];
   if (next === zoom) return;
   const shift = (1 / zoom - 1 / next) / T;
   cam = {x: cam.x + focus.x * shift, y: cam.y + focus.y * shift};
@@ -361,7 +388,7 @@ function draw() {
   ctx.imageSmoothingEnabled = false;
   rect(0, 0, WIDTH, HEIGHT, '#17323f');
   const house = state.objects.find(o => o[0] === inside);
-  if (!house) inside = -1;
+  if (!house && inside >= 0) leaveRoom();
   if (house) return drawRoom(house);
   clampCam();
   ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
@@ -384,10 +411,15 @@ function button(parent, text, action, on, off, viewOnly = false) {
   b.onclick = () => {
     action();
     if (viewOnly) return renderView();
-    save(); refresh();
+    refresh(); save();
   };
   parent.append(b);
 }
+function leaveRoom() {
+  inside = selected = -1;
+  foodOpen = false;
+}
+
 function goTo(i) {
   const p = state.people[i];
   selected = i; mode = 'mirar';
@@ -496,7 +528,7 @@ function list() {
       if (first) entry(name, thumbnail(first.it), () => { show(true, 'edit', n); }, false, name);
     });
     entry('Borrar', symbol('✖'), () => { mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
-    entry('Deshacer', symbol('↩'), () => { say(ERRORS[api.isla_undo()] || 'Deshecho.'); save(); refresh(); }, false, 'Deshacer');
+    entry('Deshacer', symbol('↩'), () => { say(ERRORS[api.isla_undo()] || 'Deshecho.'); refresh(); save(); }, false, 'Deshacer');
   } else unlocked.filter(e => CATEGORIES[category][1](e.it)).forEach(({ it, i }) =>
     entry(it[0], thumbnail(it), () => { mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i, it[0]));
 }
@@ -543,7 +575,7 @@ $('cancelEdit').onclick = closeEditor;
 $('applyEdit').onclick = () => {
   write($('newName').value.trim());
   if (!api.isla_edit(editing.id, editing.look)) return say('Escribe un nombre.');
-  closeEditor(); save(); refresh(); say('Cambios guardados.');
+  closeEditor(); refresh(); save(); say('Cambios guardados.');
 };
 $('menu').onclick = () => { if (toolsOpen) back(); else show(true); renderView(); };
 $('who').onclick = () => show(true, 'people');
@@ -552,7 +584,7 @@ $('store').onclick = () => {
   if (save()) { say('Partida guardada.'); show(false); }
   else say('No se pudo guardar. Revisa el espacio del navegador y vuelve a intentar.');
 };
-$('pencil').onclick = () => { inside = -1; show(true, 'edit'); renderView(); };
+$('pencil').onclick = () => { leaveRoom(); show(true, 'edit'); renderView(); };
 function thought(p) {
   // In the room on screen, the card says what is written over their head.
   const here = p.inside >= 0 && p.inside === inside && indoor.get(state.people.indexOf(p));
@@ -636,7 +668,7 @@ function tap(tx, ty, px, py) {
   if (inside >= 0) {
     const who = personAt(px, py);
     if (who >= 0) selected = who;
-    else if (ty >= 8 && tx >= 6 && tx <= 8) inside = -1;
+    else if (ty >= 8 && tx >= 6 && tx <= 8) leaveRoom();
     return renderView();
   }
   const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y), it = ITEMS[item];
@@ -652,7 +684,7 @@ function tap(tx, ty, px, py) {
     if (who < 0 && house) inside = house[0];
     return renderView();
   }
-  save(); refresh();
+  refresh(); save();
 }
 const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * WIDTH / r.width, y: (e.clientY - r.top) * HEIGHT / r.height }; };
 const fingers = new Map();
@@ -694,7 +726,7 @@ function shortcut(key) {
   if (key === 'Back') {
     if (editing) closeEditor();
     else if (toolsOpen) back();
-    else if (inside >= 0) inside = -1;
+    else if (inside >= 0) leaveRoom();
     else selected = -1;
     return renderView();
   }
@@ -717,6 +749,8 @@ function gamepad() {
   previous = next; padId = id;
 }
 if (typeof window !== 'undefined') {
+  // F5 can arrive between two autosaves, right after moving the camera.
+  window.addEventListener('pagehide', () => { if (playing) save(); });
   window.addEventListener('keydown', e => {
     if (!state || e.repeat || e.target.closest('input,select,textarea,[contenteditable]')) return;
     if (e.key === 'Escape') shortcut('Back');
@@ -738,9 +772,11 @@ $('second').value = 1;
 $('invent').onclick = () => {
   write($('dish').value.trim());
   const made = api.isla_invent(+$('first').value, +$('second').value);
-  say(made < 0 ? 'Ponle un nombre corto y usa dos comidas distintas (máximo 8 platos).' : 'Plato creado.');
-  if (made >= 0) $('dish').value = '';
-  save(); refresh();
+  if (made === -2) return say('Ya creaste ese plato con esos ingredientes.');
+  if (made < 0) return say('Ponle un nombre corto y usa dos comidas distintas (máximo 8 platos).');
+  say('Plato creado.');
+  $('dish').value = '';
+  refresh(); save();
 };
 function readCard(i) {
   const v = k => +$(k + i).value;
@@ -793,16 +829,17 @@ function creator() {
     play(); save();
   };
 }
-function play() {
+function play(stored = null) {
   $('create').hidden = true; $('game').hidden = false;
-  refresh();
+  refresh(false, stored);
+  playing = true;
   let ticks = 0;
   setInterval(() => { api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
   const frame = () => { if (!document.hidden) { gamepad(); draw(); } requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
 }
 $('reset').onclick = () => {
-  if ($('reset').dataset.sure) { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); }
+  if ($('reset').dataset.sure) { playing = false; try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); }
   $('reset').dataset.sure = 1; $('reset').textContent = 'Toca otra vez para borrar la isla';
 };
 
@@ -823,7 +860,7 @@ async function boot() {
     if (api.isla_load()) {
       const hours = Math.floor((Date.now() - stored.at) / 3600000);
       if (hours > 0) { api.isla_catch_up(hours); say('Mientras no estabas pasaron cosas. Mira las noticias.'); }
-      return play();
+      return play(stored);
     }
     say('No se pudo leer la partida guardada.');
   }

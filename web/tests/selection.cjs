@@ -7,6 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split('\nboot().catch')[0];
 
 function game() {
+  const events = {}; let saved = null;
   let now = 0, writes = 0, reads = 0;
   const people = [5, 9].map((x, i) => ({
     x, y: 6, group: 0, home: -1, look: i, inside: -1, away: 0, name: 'Vecino ' + i
@@ -22,12 +23,13 @@ function game() {
       get textContent(){return this.text;}, set textContent(v) { this.text = v; this.children.length = 0; } };
   }
   const env = vm.createContext({
+    window: {addEventListener: (name, fn) => { events[name] = fn; }},
     document: {getElementById: id => elements[id] ||= element(), createElement: element},
     performance: {now: () => now}, Option: class {}, apiMock: {
       isla_state: () => { reads++; return JSON.stringify(data); },
       isla_save: () => 'save-data'
     },
-    localStorage: {setItem: () => { writes++; }}
+    localStorage: {setItem: (key, value) => { writes++; saved = JSON.parse(value); }}
   });
   const run = code => vm.runInContext(code, env, {timeout: 2500});
   run(source + '\napi=apiMock; read = value => value; cam={x:0,y:0}; zoom=1; art.person0={}; art.person1={}; refresh();');
@@ -35,7 +37,7 @@ function game() {
   run('refresh(true);');
   const event = (name, x, y, id = 1) => elements.c['onpointer'+name]({clientX:10+x/2,clientY:20+y/2,pointerId:id});
   const tapAt = (x,y) => {event('down',x,y); event('up',x,y);};
-  return { run, people, event, tapAt, elements, frame(t) {now=t;run('draw()');},
+  return { run, people, event, tapAt, elements, events, data, saved: () => saved, frame(t) {now=t;run('draw()');},
     counts: () => [writes, reads], positions: () => JSON.parse(run('JSON.stringify(visiblePeople.map(o => o.x))')) };
 }
 
@@ -139,4 +141,78 @@ test('la ficha junta pensamiento y acciones, y la comida se abre dentro',()=>{
   g.elements.choices.children[0].onclick();
   assert.equal(names()[1],'Arroz');assert.deepEqual(g.counts(),[0,2]);
   g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,true);
+});
+
+test('no consume un espacio ni guarda al repetir una receta', () => {
+  const g = game();
+  g.run('write=()=>{};api.isla_invent=()=>-2');
+  g.run("$('dish').value='Prueba';$('invent').onclick()");
+  assert.match(g.elements.msg.text, /Ya creaste/);
+  assert.equal(g.elements.dish.value, 'Prueba');
+  assert.deepEqual(g.counts(), [0, 2]);
+});
+
+test('Esc, la puerta y una casa retirada cierran la ficha al salir', () => {
+  for (const exit of ['tecla', 'puerta', 'retirada']) {
+    const g = game();
+    g.data.objects = [[17, 2, 2, 1]];
+    g.people[0].inside = 17;
+    g.run('inside=17;selected=0;refresh()');
+    assert.equal(g.elements.card.hidden, false);
+    g.elements.choices.children[0].onclick();
+    if (exit === 'tecla') g.events.keydown({ key: 'Escape', target: {closest: () => null} });
+    if (exit === 'puerta') g.tapAt(480, 600);
+    if (exit === 'retirada') { g.data.objects = []; g.run('refresh()'); }
+    assert.equal(g.run('inside'), -1);
+    assert.equal(g.run('selected'), -1);
+    assert.equal(g.elements.card.hidden, true);
+    assert.equal(g.run('foodOpen'), false);
+    assert.equal(g.counts()[0], 0);
+  }
+});
+
+test('la vista general deja mar no editable en los cuatro lados al crecer', () => {
+  const g = game();
+  g.run('zoom=1.5;setZoom(-1)');
+  for (const [w,h] of [[24,16],[30,20],[40,30]]) {
+    Object.assign(g.data, {w,h,tiles:'0'.repeat(w*h)});
+    g.run('refresh(); cam={x:100,y:-100}; draw()');
+    assert.ok(g.run('cam.x <= -1 && cam.y <= -1'));
+    assert.ok(g.run('cam.x+viewW() >= state.w+1 && cam.y+viewH() >= state.h+1'));
+    assert.equal(g.run('T*zoom%2'),0);
+    g.run("mode='construir';item=1;api.isla_paint=()=>{throw Error('No editar mar')}");
+    g.tapAt(12,10);
+    g.run("mode='mirar';setZoom(1);setZoom(-1)");
+    assert.equal(g.run('zoom'),g.run('overview(state)'));
+  }
+  assert.equal(g.counts()[0],0);
+});
+
+test('F5 antes del autoguardado restaura cámara y seis noticias, sin duplicarlas', () => {
+  const g = game();
+  g.run("playing=true;zoom=2;cam={x:7.5,y:4.25};log=['A','B','C','D','E','F'];draw()");
+  g.events.pagehide();
+  const saved = g.saved();
+  assert.equal(saved.data, 'save-data');
+  const h = game();
+  h.run('refresh(false,' + JSON.stringify(saved) + ')');
+  assert.equal(h.run('zoom'),2);
+  assert.equal(h.run('cam.x'),7.5);
+  assert.equal(h.run('cam.y'),4.25);
+  assert.equal(h.run("log.join('')"), 'ABCDEF');
+  h.data.news = [[9,0,0]];
+  h.run('refresh();save()');
+  assert.match(h.saved().news[0], /Vecino 0/);
+  assert.deepEqual(h.saved().news.slice(1), ['A','B','C','D','E']);
+});
+
+test('guardado v6 sin metadatos, datos inválidos y reinicio no resucitan la partida', () => {
+  const g = game();
+  g.events.pagehide();
+  g.run("zoom=1.5;refresh(false,{data:'legacy'});refresh(false,{camera:{x:5,y:6,zoom:0},news:42})");
+  assert.equal(g.run('zoom'),1.5);
+  assert.equal(g.run('log.length'),0);
+  g.run("playing=true;localStorage.removeItem=()=>{};globalThis.location={reload(){}};$('reset').onclick();$('reset').onclick()");
+  g.events.pagehide();
+  assert.equal(g.counts()[0],0);
 });

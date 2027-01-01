@@ -95,7 +95,36 @@ static void sameSeedSameStory() {
     CHECK(a.takeXp() % 50 == 0); // only milestones pay while away
 }
 
+static void uniqueRecipes() {
+    Town t;
+    CHECK(t.invent("Prueba", 0, 1) == kFoodCount);
+    CHECK(t.invent("Prueba", 0, 1) == Town::kDuplicateRecipe);
+    CHECK(t.invent("Prueba", 1, 0) == Town::kDuplicateRecipe);
+    CHECK(t.invent("Otra", 0, 1) == kFoodCount + 1);
+    CHECK(t.recipes().size() == 2);
+    CHECK(t.invent("", 0, 1) == -1);
+    CHECK(t.invent("Mal", 2, 2) == -1);
+
+    // Simulate the duplicate saved by the old v6 client in the second slot.
+    Writer out;
+    t.save(out);
+    const auto second = out.data.find("4:Otra");
+    CHECK(second != std::string::npos);
+    if (second == std::string::npos) return;
+    out.data.replace(second, 6, "6:Prueba");
+    Reader in(out.data);
+    Town loaded;
+    CHECK(loaded.load(in) && in.done());
+    CHECK(loaded.recipes().size() == 1);
+    CHECK(loaded.invent("Prueba", 1, 0) == Town::kDuplicateRecipe);
+    for (int i = 1; i < kMaxRecipes; ++i)
+        CHECK(loaded.invent(std::to_string(i), 0, 1) == kFoodCount + i);
+    CHECK(loaded.invent("Extra", 1, 2) == -1);
+    CHECK(loaded.invent("Prueba", 0, 1) == Town::kDuplicateRecipe);
+}
+
 int main() {
+    uniqueRecipes();
     creation();
     limits();
     friendsWithoutRomance();

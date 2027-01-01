@@ -95,7 +95,9 @@ public:
     bool reconcile(int a, int b);
     bool travel(int id);
 
-    // Returns the food id (kFoodCount and up), or -1. Names are 1..20 bytes.
+    // Food id on success, -1 for invalid input/full book, -2 for a duplicate.
+    // A recipe is its name plus an unordered pair of base foods.
+    static constexpr int kDuplicateRecipe = -2;
     int invent(const std::string& name, int first, int second);
     const std::vector<Recipe>& recipes() const { return recipes_; }
 
