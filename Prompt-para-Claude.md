@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: fase 4 (visitas) implementada, pendiente de revisión visual. Siguiente tarea: [fase 4.1, levantar y reunir vecinos](#fase-41).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. La 4.1 está planificada, no implementada. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
+**Punto de corte: fase 4 (visitas) implementada, con las cuatro correcciones de QA pendientes de una segunda prueba en la laptop. Después: [fase 4.1, levantar y reunir vecinos](#fase-41).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. La 4.1 está planificada, no implementada. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -23,11 +23,16 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 2. **Pendiente hasta tener el ESP32-S3: pantalla.** Revisar todas las pantallas a 480 × 320 con los gráficos locales. Probar nombres largos y listas de varias páginas. Comprobar que los textos, botones y zonas táctiles quepan y no se superpongan.
 3. **Pendiente hasta tener el ESP32-S3: controles.** Hacer un recorrido solo con la pantalla táctil y repetirlo solo con el mando físico: crear vecinos, recorrer la isla, visitar, editar un vecino, construir, guardar y volver a cargar. Probar Select tras cambiar de vecino con L1/R1, volver con B y reconectar el mando.
 
-**Próximo paso en la laptop:** antes de la 4.1, revisa el informe de pruebas de Skydive si está disponible. Si no hay informe, comprueba una visita completa sin tocar a los vecinos y ejecuta las pruebas disponibles. Verifica que tu copia incluye `5323d85` o los cambios equivalentes de la fase 4. Si un fallo previo impide las visitas, aísla y resuelve ese bloqueo antes de añadir la mecánica. Si no puedes compilar en tu entorno, documenta el error y sigue con las pruebas que sí puedas ejecutar. No dependas de los PNG locales ni de la placa para empezar.
+**Antes de la 4.1:** repite los cuatro casos de Skydive con el HTML recompilado desde `main`. Anota el commit y el resultado. No des por aprobada la fase 4 solo por las pruebas automáticas.
+
+- **001.** Con Arroz ×1 sobre Sopa ×1, haz doble clic en Arroz en Regalar → Comida. Solo se entrega Arroz. Repite en Acciones → Comida con dos platos del vecino: debe servir solo el primero. Comprueba el inventario tras F5.
+- **002.** Guarda a un vecino solo, caminando o quieto junto a un mueble, recarga y vuelve a entrar enseguida. Debe continuar desde el último guardado, no desde el tapete. La posición se guarda en la web, sin cambiar el formato del núcleo. Una partida antigua o una simulación que avanzó horas sin conexión no reutiliza esas posiciones.
+- **003.** En Terreno → Agua, prueba clic derecho y central sobre pasto libre. El suelo debe seguir igual después de guardar y recargar; el botón izquierdo debe seguir pintando.
+- **004.** A 480×320, revisa Ensalada ×2 y Pescado con una reacción conocida, y una receta de nombre largo. El gusto va debajo del nombre, sin cortar las palabras comunes ni ocultar la cantidad.
 
 **Revisión visual de la fase 4 en la laptop:** compilar la web local y observar una visita desde el mapa y desde la casa. Entrar y salir varias veces sin abrir fichas: no debe reiniciarse la llegada ni repetirse la recompensa. Verificar con dos y tres vecinos, viaje del dueño, noche, salida por el tapete y F5 a mitad del saludo. Revisar también el primer bocado de una receta propia y que el vecino se mueva mientras se observa otra casa. No empieces la fase 5 hasta cerrar las pruebas de la 4 y la 4.1.
 
-**Referencia antes de la 4.1:** pasaron 51 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
+**Referencia antes de la 4.1:** pasaron 56 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
 
 ## Antes de tocar código
 

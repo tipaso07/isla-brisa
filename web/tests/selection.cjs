@@ -95,6 +95,21 @@ test('arrastre, cancelación y pinza no tocan el mundo; editar sí guarda',()=>{
   g.tapAt(100,110);assert.deepEqual(g.counts(),[1,3]);
   assert.equal(g.run('moves[1].fromX'),9);
 });
+test('el botón secundario y el central no pintan ni guardan terreno',()=>{
+  const g=game();g.frame(0);
+  g.run("show(true,'edit'); mode='construir'; item=1; let painted=0;api.isla_paint=()=>(painted++,0)");
+  const c=g.elements.c;
+  for (const button of [2,1,3,4]) {
+    const e={clientX:60,clientY:75,pointerId:1,button};
+    c.onpointerdown(e); c.onpointerup(e);
+  }
+  assert.equal(g.run('painted'),0);
+  assert.equal(g.counts()[0],0);
+  const primary={clientX:60,clientY:75,pointerId:1,button:0};
+  c.onpointerdown(primary); c.onpointerup(primary);
+  assert.equal(g.run('painted'),1);
+});
+
 test('el suelo se pinta con cada toque y los edificios siguen pidiendo confirmar',()=>{
   const g=game();g.frame(0);
   g.run("show(true,'edit');mode='construir';item=1;let painted=0;api.isla_paint=()=>(painted++,0);api.isla_place=()=>0");
@@ -335,6 +350,36 @@ test('los puntos de interés y el tapete están conectados en cada interior sin 
       return new Set([door,...spots]).size===spots.length+1 &&
         spots.every((cell,i)=>exit[cell]>=0 && routes[i][door]>=0);
     })()`),true);
+  }
+});
+
+test('guardar y recargar conserva el paso y la pausa de interiores sin visitas',()=>{
+  const g=game();
+  g.data.objects=[[17,2,2,1],[18,2,10,1]];
+  g.people[0].inside=17;g.people[1].inside=18;
+  g.run('inside=17;refresh(true)');
+  for (let n=1;n<=17;n++) g.frame(50*n);
+  g.run('stepRoom(18,2,occupants(18),6);save()');
+  const pose = game => game.run(`JSON.stringify([0,1].map(i=>{
+    const a=indoor.get(i);
+    return [a.room,a.cell,a.next,a.x,a.y,a.facing,a.spot,a.rest,a.moving];
+  }))`);
+  assert.equal(g.run('indoor.get(0).next!=null && !indoor.get(1).moving'),true);
+  const reload=game();
+  reload.data.objects=g.data.objects;
+  reload.people[0].inside=17; reload.people[1].inside=18;
+  reload.run('play('+JSON.stringify(g.saved())+');inside=17;draw()');
+  assert.equal(pose(reload),pose(g));
+  g.frame(900);reload.frame(50);
+  assert.equal(pose(reload),pose(g));
+});
+
+test('una partida antigua o una posición no válida usa la entrada sin perder la partida',()=>{
+  for (const data of [{}, {indoor:[{room:17,kind:2,cell:0,x:0,y:0,rest:1,spot:0,facing:'up'}]}]) {
+    const g=game();
+    g.data.objects=[[17,2,2,1]];g.people[0].inside=17;
+    g.run('play('+JSON.stringify(data)+');inside=17;draw()');
+    assert.equal(g.run('indoor.get(0).cell===roomLayout(2).door'),true);
   }
 });
 
@@ -655,6 +700,44 @@ test('silueta → galería → perfil: borrador aislado, sin ropa ni vínculos',
   assert.equal(el.editor.hidden,true);
 });
 
+test('un doble clic no regala ni sirve el siguiente plato cuando se reordena la lista',()=>{
+  for (const gift of [true,false]) {
+    const g=game(), el=g.elements, first=()=>el.choices.children[1];
+    g.data.pantry=[1,1];
+    g.people[0].snacks=gift ? [-1,-1,-1] : [0,1,-1];
+    g.run('refresh();selected=0;renderView()');
+    const api=g.run('api');
+    api.isla_gift_food=(i,id)=>{ g.data.pantry[id]--; return true; };
+    api.isla_eat_gift=i=>{ g.people[i].snacks.shift(); return true; };
+    if (gift) { el.giftBtn.onclick();el.choices.children[2].onclick(); }
+    else { el.actionsBtn.onclick();first().onclick(); }
+    const click={clientX:40,clientY:150,detail:1};
+    assert.match(first().text,/Arroz/);
+    first().onclick(click);
+    assert.match(first().text,/Sopa/);
+    // A replacement button can start a fresh native click count.
+    first().onclick(click);
+    assert.equal(g.counts()[0],1);
+    assert.equal(gift ? g.data.pantry[1] : g.people[0].snacks[0],1);
+    g.frame(650);
+    first().onclick(click);
+    assert.equal(g.counts()[0],2);
+  }
+});
+
+test('dos toques en filas distintas sí permiten dar dos platos',()=>{
+  const g=game(), el=g.elements;
+  g.run('selected=0;renderView();api.isla_feed=()=>true');
+  Object.assign(g.people[0],{tasted:1,reactions:[-1,0,0]});
+  el.actionsBtn.onclick(); el.choices.children[1].onclick();
+  el.choices.children[1].onclick({clientX:50,clientY:110,detail:1});
+  const title=el.choices.children[1].children[0];
+  assert.equal(title.text,'Arroz ×2');
+  assert.equal(title.children[1].text,'No le gusta');
+  el.choices.children[2].onclick({clientX:50,clientY:155,detail:1});
+  assert.equal(g.counts()[0],2);
+});
+
 test('regalar guarda comida; servir usa solo la porción del vecino',()=>{
   const g=game(), el=g.elements, buttons=()=>el.choices.children;
   g.people[0].snacks=[-1,-1,-1];
@@ -802,6 +885,12 @@ test('sin mirar la casa siguen los pasos; al volver no reinician desde el tapete
   g.run('inside=17;refresh(true)');
   assert.equal(g.run('indoor.get(0).cell'),pose);
   assert.equal(g.run('!!indoor.get(0).line && !indoor.get(1).line'),true);
+  g.run('save()');
+  const copy=visitRoom();
+  copy.people[1].visit.phase=2;
+  copy.run('play('+JSON.stringify(g.saved())+');inside=17;draw()');
+  assert.equal(copy.run('indoor.get(0).cell'),pose);
+  assert.equal(copy.run('!!indoor.get(0).line && !indoor.get(1).line'),true);
   g.people[0].inside=-1;
   delete g.people[1].visit;
   g.run('refresh(true)');
@@ -849,9 +938,9 @@ test('el sabor neutral se recuerda y no revela platos sin probar de otro vecino'
   Object.assign(g.people[0],{tasted:1,reactions:[0,0,1]});
   g.run('refresh(); selected=0;renderView()');
   el.actionsBtn.onclick();el.choices.children[1].onclick();
-  assert.equal(el.choices.children[1].children.some(c=>c.text==='Neutral'),true);
-  assert.equal(el.choices.children[2].children.some(c=>c.text==='Le gusta'),false);
+  assert.equal(el.choices.children[1].children.some(c=>c.children.some(tag=>tag.text==='Neutral')),true);
+  assert.equal(el.choices.children[2].children.some(c=>c.children.some(tag=>tag.text==='Le gusta')),false);
   g.run('selected=1;renderView()');
   el.actionsBtn.onclick();el.choices.children[1].onclick();
-  assert.equal(el.choices.children[1].children.some(c=>c.text==='Neutral'),false);
+  assert.equal(el.choices.children[1].children.some(c=>c.children.some(tag=>tag.text==='Neutral')),false);
 });

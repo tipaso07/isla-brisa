@@ -54,6 +54,7 @@ function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       at: Date.now(), data: read(api.isla_save()),
+      indoor: saveIndoor(),
       camera: { zoom, x: cam.x, y: cam.y }, news: log
     }));
     return true;
@@ -62,6 +63,7 @@ function save() {
 
 // Optional web data, independent of the v6 simulation. Restore only on load.
 function restoreView(stored) {
+  if (Array.isArray(stored.indoor)) stored.indoor.slice(0,state.people.length).forEach(restoreIndoor);
   const c = stored.camera;
   if (c && zoomStops().includes(c.zoom) && Number.isFinite(c.x) && Number.isFinite(c.y)) {
     zoom = c.zoom;
@@ -369,6 +371,34 @@ const SPOTS = { // [x, y, what someone doing that is thinking]
   6: [[50, 126, 'Manos a la obra'], [132, 100, 'Mediré dos veces'], [320, 100, 'Quiero viajar'], [392, 220, '¿Y mi llave?'], [230, 180, '¡Tengo una idea!']],
 };
 const indoor = new Map();
+// Only the visual walk belongs here. The core restores occupancy, visits and
+// rewards; stepRoom rebuilds speech and roles from that authoritative state.
+function saveIndoor() {
+  return state.people.map((p,i) => {
+    const a = indoor.get(i);
+    if (!a || p.away || p.inside !== a.room || a.leaving) return null;
+    const {room,kind,cell,next,x,y,spot,rest,facing,moving,yielding} = a;
+    return {room,kind,cell,next,x,y,spot,rest,facing,moving,yielding};
+  });
+}
+function restoreIndoor(a,i) {
+  const p = state.people[i];
+  if (!a || !p || p.away || p.inside !== a.room || !SPOTS[a.kind] ||
+      !state.objects.some(([room,kind]) => room === a.room && kind === a.kind)) return;
+  const {room,kind,cell,next,x,y,spot,rest,facing,moving,yielding} = a;
+  const layout = roomLayout(kind);
+  const valid = c => Number.isInteger(c) && layout.exit[c] >= 0;
+  if (!valid(cell) || !Number.isInteger(spot) || spot < -1 || spot >= layout.spots.length ||
+      !Number.isFinite(rest) || rest < 0 || rest > 6.5 ||
+      !['up','down','left','right'].includes(facing)) return;
+  // Allow a fractional position only along the saved, walkable edge.
+  const to = next ?? cell;
+  if (!valid(to) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const length = Math.abs(roomX(cell)-roomX(to)) + Math.abs(roomY(cell)-roomY(to));
+  const distance = c => Math.abs(x-roomX(c)) + Math.abs(y-roomY(c));
+  if (length !== (next == null ? 0 : ROOM_STEP) || distance(cell) + distance(to) !== length) return;
+  indoor.set(i, {room,kind,cell,next,x,y,spot,rest,facing,moving:!!moving,yielding:!!yielding});
+}
 const MAT = {x:208, y:272, w:64, h:48};
 const onMat = (x,y) => x>=MAT.x && x<MAT.x+MAT.w && y>=MAT.y && y<MAT.y+MAT.h;
 const atDoor = i => moves[i]?.entering && (pausedAt ?? performance.now()) - tickedAt < STEP * 0.78;
@@ -739,8 +769,8 @@ function draw() {
 function button(parent, text, action, on, off, viewOnly = false) {
   const b = document.createElement('button');
   b.textContent = text; b.disabled = !!off; if (on) b.className = 'on';
-  b.onclick = () => {
-    action();
+  b.onclick = event => {
+    action(event);
     if (viewOnly) return renderView();
     refresh(); save();
   };
@@ -1092,7 +1122,11 @@ const WARDROBE = ['Inicial', 'Cielo', 'Arena', 'Coral', 'Bosque'];
 const GIFTS = [...WARDROBE.slice(1), 'Maceta', 'Recuerdo'];
 const visiting = () => !!state?.people[selected] && mode === 'mirar' && tray !== 'edit' && !editing;
 
+// A sold-out item disappears under the pointer. A new button can receive
+// the second click with detail=1, so keep the last press across redraws.
+let lastItemPress = null;
 function switchPage(next = '') {
+  lastItemPress = null;
   page = next;
   feedback('');
   $('pickList').scrollTop = 0;
@@ -1385,6 +1419,13 @@ function panel() {
   $('social').textContent = '';
   const option = (name, action, on = false, disabled = false) =>
     button(row, name, action, on, disabled, true);
+  const itemOption = (name, action) => option(name, event => {
+    const now = performance.now(), prev = lastItemPress;
+    const x = event?.clientX ?? 0, y = event?.clientY ?? 0;
+    if (prev && Math.hypot(x-prev.x,y-prev.y) <= 12 && (event?.detail > 1 || now - prev.at < 400)) return;
+    lastItemPress = {at:now, x, y};
+    action();
+  });
   const use = (ok, message, failure) => {
     if (!ok) return feedback(failure);
     refresh(); save(); feedback(typeof message === 'function' ? message() : message);
@@ -1395,17 +1436,21 @@ function panel() {
   const menuFoods = FOODS.concat(state.recipes);
   const snacks = (p.snacks || []).filter(id=>id>=0);
   const dishIcon = id => {
-    withIcon(foodIcon(id));
-    // Unknown and neutral are different states.
+    const b = row.children[row.children.length-1];
+    // Keep one flex column for the whole title, even with a known reaction.
     if (p.tasted & (1 << id)) {
       const label = ['Detesta','No le gusta','Neutral','Le gusta','Le encanta'][p.reactions[id]+2];
-      withIcon(node('small', label));
+      const title = node('span', b.textContent);
+      title.append(node('br'), node('small', label));
+      b.textContent = '';
+      b.append(title);
     }
+    b.append(foodIcon(id));
   };
   const food = (gift=false) => menuFoods.forEach((name, id) => {
     const qty = state.pantry[id];
     if (!(qty > 0)) return;
-    option(name + ' ×' + qty, () => gift
+    itemOption(name + ' ×' + qty, () => gift
       ? use(api.isla_gift_food(selected,id), 'Lo guardará para cuando tenga hambre.', 'No hay espacio para más comida.')
       : use(api.isla_feed(selected, id), () => mealReaction(selected,id), 'Ya comió suficiente hoy.'));
     dishIcon(id);
@@ -1414,7 +1459,7 @@ function panel() {
   const give = (id, name, message, picture) => {
     const qty = state.gifts[id];
     if (!qty) return;
-    option(name + ' ×' + qty, () => use(api.isla_give(selected, id), message, 'No necesita este regalo ahora.'));
+    itemOption(name + ' ×' + qty, () => use(api.isla_give(selected, id), message, 'No necesita este regalo ahora.'));
     withIcon(picture);
   };
   const newClothes = () => WARDROBE.slice(1).forEach((name, id) => {
@@ -1430,7 +1475,7 @@ function panel() {
   if (page === 'Comida') {
     if (snacks.length) {
       const first=snacks[0];
-      option('Servir '+menuFoods[first]+' · suyo', () =>
+      itemOption('Servir '+menuFoods[first]+' · suyo', () =>
         use(api.isla_eat_gift(selected), () => mealReaction(selected,first), 'Ya comió suficiente hoy.'));
       dishIcon(first);
     }
@@ -1586,6 +1631,8 @@ const fingers = new Map();
 let pinch = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.onpointerdown = e => {
+  // Touch contacts (including a second finger) also use button 0.
+  if (e.button != null && e.button !== 0) return;
   // A tap outside only closes the menu, unless a material or the eraser is in hand.
   if (toolsOpen && mode === 'mirar') { lastGround = null; show(false); return; }
   pointCursor(false);
@@ -1609,7 +1656,7 @@ canvas.onpointermove = e => {
 };
 canvas.onpointerup = e => {
   fingers.delete(e.pointerId);
-  if (drag && drag.id === e.pointerId && !drag.moved && !fingers.size) {
+  if ((e.button == null || e.button === 0) && drag && drag.id === e.pointerId && !drag.moved && !fingers.size) {
     const p = point(e), scale = inside >= 0 ? 2 : zoom, x = p.x / scale, y = p.y / scale;
     if (p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT &&
         Math.hypot(p.x - drag.x, p.y - drag.y) <= 24)
@@ -2061,7 +2108,11 @@ async function boot() {
     write(stored.data);
     if (api.isla_load()) {
       const hours = Math.floor((Date.now() - stored.at) / 3600000);
-      if (hours > 0) { api.isla_catch_up(hours); say('Mientras no estabas pasaron cosas. Mira las noticias.'); }
+      if (hours > 0) {
+        stored.indoor = null; // Catch-up can include a departure and return to the same house.
+        api.isla_catch_up(hours);
+        say('Mientras no estabas pasaron cosas. Mira las noticias.');
+      }
       return play(stored);
     }
     say('No se pudo leer la partida guardada.');
