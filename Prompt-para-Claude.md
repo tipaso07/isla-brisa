@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: fase 4 (visitas).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. Falta la revisión visual en la laptop. Las dos pruebas de la fase 3 con el ESP32-S3 y el mando siguen pendientes hasta tener el dispositivo.
+**Punto de corte: fase 4 (visitas) implementada, pendiente de revisión visual. Siguiente tarea: [fase 4.1, levantar y reunir vecinos](#fase-41).** Ya están las rutas con muebles, los gustos al primer bocado, la actividad fuera de cámara y los saludos por turnos. La 4.1 está planificada, no implementada. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -14,6 +14,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 2. Isla | Isla inicial con tres casas, tienda y plaza protegida. Cámara, costa, mar animado y zoom sin botones permanentes. | Comprobar con los PNG locales la costa al crecer, las puertas y los árboles. |
 | 3. Interfaz | Menú Guardar / Lápiz / Retrato, carrusel, editor de vecinos, ficha con Regalar y Acciones, editor de isla por categorías con vista previa, mover y deshacer. Teclado en pantalla y controles web. | Las dos comprobaciones de hardware de la lista siguiente. |
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
+| 4.1. Mover vecinos | Ya existen selección, cámara, rutas y encuentros. Falta poder levantar y colocar al vecino. | Distinguir toque, arrastre y pulsación larga; validar la caída y provocar un encuentro sin duplicar recompensas. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 
 ### Fase 3: estado de las tres tareas finales
@@ -22,13 +23,15 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 2. **Pendiente hasta tener el ESP32-S3: pantalla.** Revisar todas las pantallas a 480 × 320 con los gráficos locales. Probar nombres largos y listas de varias páginas. Comprobar que los textos, botones y zonas táctiles quepan y no se superpongan.
 3. **Pendiente hasta tener el ESP32-S3: controles.** Hacer un recorrido solo con la pantalla táctil y repetirlo solo con el mando físico: crear vecinos, recorrer la isla, visitar, editar un vecino, construir, guardar y volver a cargar. Probar Select tras cambiar de vecino con L1/R1, volver con B y reconectar el mando.
 
-**Próximo paso en la laptop:** compilar la web local y observar una visita desde el mapa y desde la casa. Entrar y salir varias veces sin abrir fichas: no debe reiniciarse la llegada ni repetirse la recompensa. Verificar con dos y tres vecinos, viaje del dueño, noche, salida por el tapete y F5 a mitad del saludo. Revisar también el primer bocado de una receta propia y que el vecino se mueva mientras se observa otra casa. Todavía no implementar diálogos personalizados ni iniciar la fase 5 sin cerrar estas pruebas.
+**Próximo paso en la laptop:** antes de la 4.1, revisa el informe de pruebas de Skydive si está disponible. Si no hay informe, comprueba una visita completa sin tocar a los vecinos y ejecuta las pruebas disponibles. Verifica que tu copia incluye `5323d85` o los cambios equivalentes de la fase 4. Si un fallo previo impide las visitas, aísla y resuelve ese bloqueo antes de añadir la mecánica. Si no puedes compilar en tu entorno, documenta el error y sigue con las pruebas que sí puedas ejecutar. No dependas de los PNG locales ni de la placa para empezar.
 
-**Últimas pruebas en el punto de corte:** pasaron 51 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
+**Revisión visual de la fase 4 en la laptop:** compilar la web local y observar una visita desde el mapa y desde la casa. Entrar y salir varias veces sin abrir fichas: no debe reiniciarse la llegada ni repetirse la recompensa. Verificar con dos y tres vecinos, viaje del dueño, noche, salida por el tapete y F5 a mitad del saludo. Revisar también el primer bocado de una receta propia y que el vecino se mueva mientras se observa otra casa. No empieces la fase 5 hasta cerrar las pruebas de la 4 y la 4.1.
+
+**Referencia antes de la 4.1:** pasaron 51 pruebas de JavaScript y las cuatro suites nativas de C++. Eso no valida el dispositivo. Si puedes ejecutar comandos, comprueba la versión actual con `node --test web/tests/selection.cjs`. No des por probados el WASM, los PNG locales, la placa ni el mando físico a partir de esas pruebas.
 
 ## Antes de tocar código
 
-1. Retoma desde el punto de corte. Las pruebas de la fase 3 aplazadas hasta tener la placa no bloquean la fase 4. Lee primero estas instrucciones, el avance si existe y la fase pendiente. Confirma los hallazgos contra el código actual. No repitas una fase verificada. Si el último mensaje o archivo de progreso indica una tarea concreta, retoma desde ahí.
+1. Retoma desde el punto de corte. Las pruebas de la fase 3 aplazadas hasta tener la placa no bloquean la fase 4.1. Lee primero estas instrucciones, el avance si existe y la fase pendiente. Confirma los hallazgos contra el código actual. No repitas una fase verificada. Si el último mensaje o archivo de progreso indica una tarea concreta, retoma desde ahí.
 2. **Si puedes editar y ejecutar**, espera a que te pida implementar. Limita los cambios a la tarea acordada y verifica el resultado. Conserva los cambios ajenos. No publiques, hagas push, mezcles ramas ni hagas cambios en la cuenta por tu cuenta. Si el entorno ofrece una rama de trabajo, déjame los cambios ahí para revisión.
 3. **Si solo puedes leer el código o responder por chat**, entrega los cambios concretos de una fase por respuesta en un diff unificado aplicable desde la raíz, con rutas relativas e instrucciones breves de prueba. No digas que editaste o ejecutaste algo que no hiciste. Antes de abordar la fase siguiente, espera a que te confirme que apliqué el parche para que no trabajes sobre una versión anterior. Si no ves el código, pide solo los archivos imprescindibles para el paso actual.
 4. Resume el progreso al cerrar cada fase: lo implementado, prueba realizada, qué falta comprobar en mi equipo y siguiente paso. Si tienes permiso de edición usa `AVANCE-CLAUDE.md` para ese resumen breve, sin copiar esta guía. Si no, entrega el resumen en el chat para retomar. Si el tiempo es limitado, termina y prueba una corrección antes de empezar otra. No hagas un rediseño masivo.
@@ -114,8 +117,8 @@ Esta tabla propone acciones, no índices fijos. Valida la navegación con entrad
 | --- | --- | --- |
 | + / Menu (Start) | Alternar la barra de tres acciones | Volver al mapa respetando cambios pendientes |
 | Cruceta | Mover cursor; cámara acompaña al llegar al borde | Mover foco, recorrer listas o mover la previsualización por casillas |
-| A | Tocar lo que señala el cursor | Confirmar, colocar o activar la opción enfocada |
-| B | Cerrar ficha o salir de casa | Cancelar colocación o volver un nivel |
+| A | Toque corto: seleccionar. Mantener sobre un vecino: levantar; soltar: colocar (4.1) | Confirmar, colocar o activar la opción enfocada |
+| B | Cancelar el traslado antes de cerrar la ficha o salir de casa | Cancelar colocación o volver un nivel |
 | X | Abrir vecinos | Alternar paleta y mapa durante edición |
 | Y | Abrir editor | Deshacer durante edición; en ficha, ver o cerrar detalles |
 | L1 / R1 | Vecino anterior/siguiente sin desplazarlo físicamente | Categoría o página anterior/siguiente donde corresponda |
@@ -130,11 +133,43 @@ Esta tabla propone acciones, no índices fijos. Valida la navegación con entrad
 
 **Orden acordado:** primero el encuentro y los movimientos. Los ejemplos de conversación que siguen son el objetivo futuro, no una tarea inmediata. Retomar los diálogos cuando haya más ubicaciones, según `docs/PLAN.md`.
 
-Conserva la regla de que el dueño esté en casa y los límites de ocupación. Ya hay decisiones de visita, conversaciones y vínculos en Game::tick() y Town::chat(). No crees un segundo sistema de amistades. Hoy la representación interior elige puntos decorativos y la función mood() interpreta cercanía.
+En las visitas a viviendas, conserva la regla de que el dueño esté en casa y respeta los límites de ocupación. Ya hay decisiones de visita, conversaciones y vínculos en Game::tick() y Town::chat(). No crees un segundo sistema de amistades. El núcleo ya coordina los encuentros en casas; consulta `Game::meetings()` y el estado de la visita antes de ampliar esa lógica.
 
 - Si Julia visita a Leo y él está despierto y disponible, quiero que se acerquen sin pisarse ni atravesar los muebles, se miren y se saluden. Por ejemplo: «¿Trajiste eso que huele tan rico?» / «Es mi primer intento. ¿Probamos?». Usa textos originales, breves y contextualizados. Alterna los turnos de los dos y acompaña con un gesto o reacción; después retoman su rutina. Si alguien duerme, viaja o se retira, adapta o interrumpe la escena.
 - Conecta la escena a un evento o estado temporal compartido entre núcleo y pantalla con participantes, lugar, inicio y duración. No fuerces una charla con XP por cada saludo si la regla no la autoriza. Respeta el límite diario por pareja. No vuelvas a emitir la misma recompensa al entrar, salir o abrir repetidas veces la vivienda. La simulación continúa sin depender de si se mira la habitación.
 - No hagas reaparecer a todos en la puerta al observar una visita en curso. Al refrescar la interfaz no cambies los destinos interiores. Prueba con dos vecinos, con tres, cuando se va el anfitrión y durante la noche.
+
+<a id="fase-41"></a>
+## 4.1. Levantar, mover y reunir vecinos
+
+**Pendiente de implementar.** Cuando te pida ejecutar la 4.1, completa los tres apartados en orden. Prueba cada uno antes de pasar al siguiente. Quiero poder reunir a dos vecinos sin abrir un menú. Por ejemplo, veo a Julia caminando por la plaza, la levanto, la llevo junto a Leo y la suelto. Si ambos están disponibles, se acercan, se miran, hablan por turnos y después siguen con su día. El jugador facilita el encuentro; no decide si se harán amigos.
+
+### 4.1a. Levantar y mover sin confundir los controles
+
+- Solo en exploración o dentro de una habitación, sin fichas, menús, diálogos ni editor abiertos. Detecta el cuerpo visible del vecino, no la casilla a la que va. Fija su ID al comenzar. Si se aleja antes de completar la pulsación, no levantes al que pase detrás.
+- **Dedo o ratón:** un toque corto sigue abriendo la ficha. Al mantener unos 450 ms sobre un vecino, levántalo con una animación breve. Si el arrastre supera la tolerancia antes del umbral, cancela la pulsación larga y conserva el desplazamiento normal de la cámara. Dos dedos antes del umbral conservan la pinza; durante el traslado, cancelan sin colocar al vecino ni abrir la ficha.
+- **Mando y teclado:** mantén A o Enter sobre el vecino, mueve la mira con la cruceta o las flechas y suelta A o Enter para colocarlo. B o Esc cancela sin salir de la habitación. Distingue pulsar, mantener y soltar la acción lógica `OK`; no la repitas al mantenerla. Elige un solo método de entrada por traslado.
+- **Vista a 480 × 320:** el vecino queda elevado sobre una mira pixel art. La sombra indica dónde tocarán el suelo sus pies. Evita que el dedo tape el destino. Distingue un destino válido de uno bloqueado por forma y color. En exteriores, al llegar al borde, la cámara acompaña la mira sin cambiar el zoom. No muevas la interfaz ni agregues botones permanentes.
+
+### 4.1b. Colocación segura y persistencia
+
+- En esta versión, de exterior a exterior en la isla o dentro de la misma habitación. No cruzar puertas, cambiar de edificio ni sacar a nadie de un viaje o del sueño. Solo se interrumpe la rutina del vecino levantado y, si corresponde, su encuentro en curso. Los demás siguen su vida.
+- Mantén las reglas en C++ y la entrada, animación y cámara en la web. Reutiliza la transitabilidad del mapa, la huella del personaje, las rutas interiores y los obstáculos que usa el dibujo. La vista previa y la colocación deben aplicar las mismas reglas. El vecino puede pasar elevado sobre un obstáculo, pero no aterrizar en agua, muebles, puertas, tapetes, casillas ocupadas ni puntos sin camino de salida. No bloquees accesos.
+- Vuelve a validar al soltar: otro vecino puede haber ocupado el lugar. Si no es válido, cancela y vuelve al origen. Si el origen está ocupado, busca el punto libre y accesible más cercano del mismo entorno. Si el entorno dejó de ser válido, usa las reglas normales de salida del núcleo. Nunca dejes al vecino suspendido, atrapado o duplicado.
+- Cancela también si se pierde el foco, se interrumpe el toque o se desconecta el mando. Si llega la noche, se va el dueño o cambia la disponibilidad del vecino, respeta la rutina que corresponda. El autoguardado y F5 deben recuperar una posición válida, nunca la mira ni un traslado a medias. Al soltar, invalida la ruta anterior y retoma la simulación desde el destino sin saltos.
+
+### 4.1c. Encuentro al soltar
+
+- Al confirmar una colocación válida a uno o dos pasos caminables de otro vecino disponible, inicia un acercamiento. No basta con que parezcan cerca a través de un muro. Si hay varios candidatos, elige uno alcanzable y libre; no interrumpas una conversación ajena. Si no hay ninguno, retoma la rutina normal.
+- Reutiliza la fase 4 en exteriores e interiores: reservar dos posiciones libres, acercarse sin pisarse, mirarse, alternar un saludo y una respuesta breve con un gesto, separarse y seguir con la rutina. Ajusta la reacción al ánimo y al vínculo. Una pelea no se resuelve por colocar a dos vecinos juntos.
+- El núcleo decide una sola vez si procede la interacción social. Respeta los límites diarios de `Town::chat()`. Evita sumar amistad o XP por moverlos repetidamente, reabrir la casa o recargar. No implementes aún los diálogos personalizados, el nombre del jugador ni la fase 5.
+
+### Cómo comprobar la 4.1
+
+1. Prueba toque corto, pulsación larga sobre un vecino en marcha, arrastre temprano, dos dedos, zoom mínimo y máximo, bordes del mapa, mando simulado y teclado. Una pulsación no puede levantar y abrir la ficha a la vez.
+2. Intenta soltar en agua, muebles, puertas, otra persona y un lugar que se ocupa durante el arrastre. Cancela con B/Esc, pérdida de foco y desconexión. Guarda y recarga mientras está levantado y después de colocarlo.
+3. Comprueba un encuentro en la calle y otro en una casa, con dos y tres vecinos. Prueba una pared de por medio, otra conversación en curso, la salida del anfitrión, la noche y varias recolocaciones de la misma pareja. Al final deben volver a su rutina sin atravesar objetos ni repetir premios.
+4. Agrega pruebas de reglas y guardado en C++ y de gestos y presentación en JavaScript. Repite las pruebas de la fase 4. Registra por separado lo comprobado, lo que no pudiste ejecutar y lo pendiente en el dispositivo físico.
 
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 
