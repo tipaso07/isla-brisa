@@ -8,7 +8,14 @@ const ITEMS = [ // [name, level, tile, kind, width, height, colour]
   ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
   ['Árbol', 1, null, 0, 2, 3], ['Banca', 1, null, 1, 2, 2], ['Casa', 1, null, 2, 5, 5, '#d9644a'],
   ['Tienda', 1, null, 3, 5, 5, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 3], ['Café', 3, null, 5, 6, 9, '#9b6a45'],
-  ['Taller', 3, null, 6, 4, 4, '#7a67b8']];
+  ['Taller', 3, null, 6, 4, 4, '#7a67b8'],
+  // On the map but not in the editor: the town fountain, and plans the shop cannot sell yet.
+  ['Plaza', 99, null, 7, 2, 3], ['Flores', 99, null, 8, 1, 1], ['Farol', 99, null, 9, 1, 2],
+  ['Cesta', 99, null, 10, 2, 1], ['Buzón', 99, null, 11, 1, 1], ['Glorieta', 99, null, 12, 3, 3]];
+// A kind this screen does not know yet must never stop the drawing.
+const itemOf = kind => ITEMS.find(i => i[3] === kind) || ['?', 99, null, kind, 1, 1];
+const CATEGORIES = [['Terreno', it => it[2] !== null], ['Jardín', it => [0, 1, 4].includes(it[3])],
+  ['Edificios', it => [2, 3, 5, 6].includes(it[3])]];
 const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',
   'No se puede construir sobre agua.', 'Alguna puerta o personaje quedaría aislado.', 'Nada que deshacer.'];
 const FOODS = ['Arroz', 'Sopa', 'Pan', 'Fruta', 'Pizza', 'Ensalada', 'Helado', 'Pescado', 'Pollo', 'Pasta', 'Queso', 'Torta'];
@@ -102,9 +109,9 @@ function person(x, y, p, facing = 'down', walking = false) {
   rect(x + 13, y + 33, 6, 3, GROUPS[p.group][1]); // group colour under the feet
 
 }
-const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop'][kind]];
+const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop', 'fountain'][kind]];
 function building([id, kind, ox, oy]) {
-  const it = ITEMS.find(i => i[3] === kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
+  const it = itemOf(kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
   const image = spriteOf(id, kind);
   if (image) { // standing on the bottom edge of its cells, centred
     const left = x + it[4] * T / 2 - image.width, top = y + it[5] * T - image.height * 2;
@@ -113,7 +120,8 @@ function building([id, kind, ox, oy]) {
   }
   if (kind === 0) { rect(x + 13, y + 18, 6, 12, '#7a4f2c'); rect(x + 4, y + 3, 24, 19, '#2f7d46'); }
   else if (kind === 1) { rect(x + 3, y + 13, 26, 7, '#a56b3f'); rect(x + 5, y + 20, 3, 9, '#5b3a22'); rect(x + 24, y + 20, 3, 9, '#5b3a22'); }
-  else if (kind === 4) { rect(x + 4, y + 24, 56, 34, '#b9c3c9'); rect(x + 10, y + 30, 44, 22, '#5bc0de'); rect(x + 28, y + 10, 8, 32, '#dfe6ea'); }
+  else if (kind === 4 || kind === 7) { rect(x + 4, y + 24, 56, 34, '#b9c3c9'); rect(x + 10, y + 30, 44, 22, '#5bc0de'); rect(x + 28, y + 10, 8, 32, '#dfe6ea'); }
+  else if (!it[6]) rect(x + 6, y + 6, it[4] * T - 12, it[5] * T - 12, '#d98fb0');
   else {
     const w = it[4] * T, h = it[5] * T;
     rect(x + 4, y + 24, w - 8, h - 24, '#f3e3c3'); rect(x, y, w, 28, it[6]); rect(x + T + 6, y + h - 28, 20, 28, '#6b4128');
@@ -126,7 +134,7 @@ function ocean(tx, ty, x, y) {
   const dx = Math.max(-tx, tx - state.w + 1, 0);
   const dy = Math.max(-ty, ty - state.h + 1, 0);
   const depth = Math.max(dx, dy), seed = Math.abs((tx + 71) * 97 + (ty + 51) * 61);
-  const phase = (Math.floor(performance.now() / 380) + seed) % 8;
+  const phase = (Math.floor(performance.now() / 250) + seed) % 8;
   const wave = Math.min(phase, 8 - phase) * 2;
   rect(x, y, T, T, depth === 1 ? '#6acdc5' : depth === 2 ? '#43bbcd' : depth === 3 ? '#389fc5' : '#308cbb');
   if (depth === 1) {
@@ -157,6 +165,11 @@ function ocean(tx, ty, x, y) {
   } else if (seed % 5 === 0) rect(x+14, y+8+wave, 6, 2, '#84d9df');
 }
 
+function ripple(tx, ty, x, y) {
+  const seed = (tx * 97 + ty * 61) % 31, phase = (Math.floor(performance.now() / 250) + seed) % 8;
+  const wave = Math.min(phase, 8 - phase) * 2;
+  rect(x + 4 + wave, y + 8 + seed % 14, 8, 2, '#b5ecea');
+}
 function ground(tx, ty, px, py) {
   const at = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 2 : +state.tiles[y * state.w + x];
   const tile = at(tx, ty);
@@ -165,10 +178,15 @@ function ground(tx, ty, px, py) {
   if (!art.dirt22) {
     rect(px, py, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
     if (tile === 0) rect(px + 7, py + 10, 3, 5, '#5fa847');
+    if (tile === 2) ripple(tx, ty, px, py);
     return;
   }
   const full = { 1: 'dirt21', 2: 'water22' }[tile];
-  if (full) return ctx.drawImage(art[full], px, py, T, T);
+  if (full) {
+    ctx.drawImage(art[full], px, py, T, T);
+    if (tile === 2) ripple(tx, ty, px, py);
+    return;
+  }
   if (tile === 3) return rect(px, py, T, T, '#e8c878');
   ctx.drawImage(art.dirt22, px, py, T, T);
   for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
@@ -205,7 +223,7 @@ function bubble(x, y, p) {
 function balloons() {
   const out = [];
   state.objects.forEach(([id, kind, ox, oy]) => {
-    const it = ITEMS.find(i => i[3] === kind);
+    const it = itemOf(kind);
     state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id).forEach((e, i, all) => out.push({
       house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 14 + i * 28,
       y: Math.max(Math.max(0, -cam.y * T), (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
@@ -325,7 +343,7 @@ function draw() {
     for (let tx = Math.floor(cam.x); tx < cam.x + viewW(); tx++)
       ground(tx, ty, (tx - cam.x) * T, (ty - cam.y) * T);
   const t = Math.max(0, Math.min(1, (performance.now() - tickedAt) / STEP));
-  state.objects.map(o => ({ y: o[3] + ITEMS.find(i => i[3] === o[1])[5], paint: () => building(o) }))
+  state.objects.map(o => ({ y: o[3] + itemOf(o[1])[5], paint: () => building(o) }))
     .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, i, m }) => {
       const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
       return { y: y + 1.01, paint: () => paintPerson(i, (x - cam.x) * T, (y - cam.y) * T, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
@@ -346,32 +364,83 @@ function button(parent, text, action, on, off, viewOnly = false) {
 }
 function goTo(i) {
   const p = state.people[i];
-  selected = i; mode = 'mirar'; listOpen = false;
+  selected = i; mode = 'mirar';
   if (p.away) { inside = -1; say(`${p.name} está de viaje.`); }
   else if (p.inside >= 0) inside = p.inside;
   else { inside = -1; cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 }; }
 }
-let listOpen = false, listShown = '', toolsOpen = false;
-function openTools(open) {
-  toolsOpen = open;
-  if (!open) listOpen = false;
-  $('tools').hidden = !open;
+// The corner has one place: the three buttons, or the tray that replaces them.
+let toolsOpen = false, tray = null, category = null, listShown = '';
+function show(open, what = null, group = null) {
+  toolsOpen = open; tray = what; category = group;
+  if (what !== 'edit') mode = 'mirar';
+  $('tools').hidden = !open || !!what;
   $('menu').textContent = open ? '›' : '‹';
+  $('menu').setAttribute('aria-label', open ? 'Volver' : 'Menú de la isla');
   $('menu').setAttribute('aria-expanded', String(open));
   list();
 }
+// One step back: materials, categories, the three buttons, closed.
+function back() {
+  if (category !== null) show(true, 'edit');
+  else if (tray) show(true);
+  else show(false);
+}
+function canvasOf(size) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  c.className = 'portrait';
+  const pen = c.getContext('2d');
+  pen.imageSmoothingEnabled = false;
+  return [c, pen];
+}
 function drawFace(parent, p) {
   parent.textContent = '';
-  const face = document.createElement('canvas');
-  face.width = face.height = 32;
-  face.className = 'portrait';
-  const pen = face.getContext('2d');
-  pen.imageSmoothingEnabled = false;
+  const [face, pen] = canvasOf(32);
   portrait(pen,p,0,0,32);
   parent.append(face);
 }
+// A small picture of a material, with plain shapes when there is no sprite.
+function thumbnail(it) {
+  const [c, pen] = canvasOf(32);
+  const fill = (x, y, w, h, colour) => { pen.fillStyle = colour; pen.fillRect(x, y, w, h); };
+  if (it[2] !== null) {
+    const image = art[[ 'dirt22', 'dirt21', 'water22' ][it[2]]];
+    if (image) pen.drawImage(image, 0, 0, 32, 32);
+    else fill(2, 2, 28, 28, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][it[2]]);
+    return c;
+  }
+  const image = spriteOf(0, it[3]);
+  if (image) {
+    const s = Math.min(32 / image.width, 32 / image.height);
+    pen.drawImage(image, (32 - image.width * s) / 2, 32 - image.height * s, image.width * s, image.height * s);
+  } else if (it[3] === 0) { fill(13, 18, 6, 12, '#7a4f2c'); fill(6, 3, 20, 18, '#2f7d46'); }
+  else if (it[3] === 1) { fill(3, 13, 26, 7, '#a56b3f'); fill(5, 20, 3, 9, '#5b3a22'); fill(24, 20, 3, 9, '#5b3a22'); }
+  else if (it[3] === 4) { fill(3, 18, 26, 12, '#b9c3c9'); fill(7, 20, 18, 7, '#5bc0de'); fill(14, 5, 4, 16, '#dfe6ea'); }
+  else { fill(5, 14, 22, 16, '#f3e3c3'); fill(2, 5, 28, 10, it[6]); fill(13, 20, 7, 10, '#6b4128'); }
+  return c;
+}
+function entry(name, picture, action, on, caption) {
+  const b = document.createElement('button');
+  if (on) b.className = 'on';
+  b.title = name;
+  b.setAttribute('aria-label', name);
+  b.append(picture);
+  if (caption) {
+    const text = document.createElement('span');
+    text.textContent = caption;
+    b.append(text);
+  }
+  b.onclick = action;
+  $('list').append(b);
+}
+function symbol(text) {
+  const s = document.createElement('i');
+  s.textContent = text;
+  return s;
+}
 function list() {
-  const key = JSON.stringify([listOpen,selected,state.people.map(p => [p.name,p.look,p.group])]);
+  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.group])]);
   if (key === listShown) return;
   listShown = key;
   const who = $('who'), row = $('list');
@@ -380,30 +449,34 @@ function list() {
     drawFace(who,current);
     who.title = 'Vecinos · ' + current.name;
   }
-  who.setAttribute('aria-expanded',String(listOpen));
-  row.textContent = ''; row.hidden = !listOpen;
-  if (!listOpen) return;
-  state.people.forEach((p, i) => {
-    const b = document.createElement('button');
-    drawFace(b,p);
-    const name = document.createElement('span');
-    name.textContent = p.name;
-    b.append(name);
-    b.onclick = () => { goTo(i); openTools(false); renderView(); };
-    row.append(b);
+  who.setAttribute('aria-expanded',String(tray === 'people'));
+  row.textContent = ''; row.hidden = !tray;
+  row.className = tray || '';
+  if (tray === 'people') state.people.forEach((p, i) => {
+    const holder = document.createElement('b');
+    drawFace(holder, p);
+    entry(p.name, holder, () => { goTo(i); show(false); renderView(); }, false, p.name);
   });
+  if (tray !== 'edit') return;
+  const unlocked = ITEMS.map((it, i) => ({ it, i })).filter(e => e.it[1] <= state.level);
+  if (category === null) {
+    CATEGORIES.forEach(([name, has], n) => {
+      const first = unlocked.find(e => has(e.it));
+      if (first) entry(name, thumbnail(first.it), () => { show(true, 'edit', n); }, false, name);
+    });
+    entry('Borrar', symbol('✖'), () => { mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
+    entry('Deshacer', symbol('↩'), () => { say(ERRORS[api.isla_undo()] || 'Deshecho.'); save(); refresh(); }, false, 'Deshacer');
+  } else unlocked.filter(e => CATEGORIES[category][1](e.it)).forEach(({ it, i }) =>
+    entry(it[0], thumbnail(it), () => { mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i));
 }
-$('menu').onclick = () => openTools(!toolsOpen);
-$('who').onclick = () => { listOpen = !listOpen; list(); };
+$('menu').onclick = () => { if (toolsOpen) back(); else show(true); renderView(); };
+$('who').onclick = () => show(true, 'people');
+$('list').onwheel = e => { e.preventDefault(); $('list').scrollLeft += e.deltaY || e.deltaX; };
 $('store').onclick = () => {
-  if (save()) { say('Partida guardada.'); openTools(false); }
+  if (save()) { say('Partida guardada.'); show(false); }
   else say('No se pudo guardar. Revisa el espacio del navegador y vuelve a intentar.');
 };
-$('pencil').onclick = () => {
-  mode = mode === 'mirar' ? 'construir' : 'mirar';
-  inside = -1;
-  openTools(false); renderView();
-};
+$('pencil').onclick = () => { inside = -1; show(true, 'edit'); renderView(); };
 function thought(p) {
   if (p.away) return '¡Cuánto tendré que contar cuando vuelva!';
   if (p.worried) return 'Hay algo que me preocupa. ¿Me escuchas?';
@@ -424,19 +497,10 @@ let shown = '';
 // Rebuilt only when what it shows changes, so taps are not lost.
 function panel() {
   const p = state.people[selected];
-  const key = JSON.stringify([mode, item, selected, p && thought(p), state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
-  $('modes').hidden = mode === 'mirar';
-  $('items').hidden = mode !== 'construir';
+  const key = JSON.stringify([selected, p && thought(p), state.level, p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.away > 0])]);
   if (key === shown) return;
   shown = key;
-  for (const id of ['modes', 'items', 'info', 'choices']) $(id).textContent = '';
-  [['mirar', '👆 Mirar'], ['construir', '🔨 Construir'], ['borrar', '🧽 Borrar']].forEach(([k, t]) =>
-    button($('modes'), t, () => { mode = k; inside = -1; }, mode === k, false, true));
-  button($('modes'), '↩ Deshacer', () => say(ERRORS[api.isla_undo()] || 'Deshecho.'));
-  if (mode === 'construir') ITEMS.forEach((it, i) => {
-    if (it[1] > state.level) return;
-    button($('items'), it[0], () => { item = i; }, item === i, false, true);
-  });
+  for (const id of ['info', 'choices']) $(id).textContent = '';
   if (p) {
     const bonds = state.pairs.filter(x => x.a === selected || x.b === selected)
       .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
@@ -478,7 +542,7 @@ function tap(tx, ty, px, py) {
   else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
   else {
     const who = personAt(px, py);
-    const house = state.objects.find(o => { const i = ITEMS.find(k => k[3] === o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
+    const house = state.objects.find(o => { const i = itemOf(o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
     selected = who;
     if (who < 0 && house) inside = house[0];
     return renderView();
@@ -490,7 +554,8 @@ const fingers = new Map();
 let pinch = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.onpointerdown = e => {
-  if (toolsOpen) { openTools(false); return; }
+  // A tap outside only closes the menu, unless a material or the eraser is in hand.
+  if (toolsOpen && mode === 'mirar') { show(false); return; }
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, point(e));
   if (fingers.size >= 2) { if (fingers.size === 2) pinch = spread(); drag = null; }
@@ -520,17 +585,15 @@ canvas.onpointerup = e => {
 };
 canvas.onpointercancel = canvas.onlostpointercapture = e => { fingers.delete(e.pointerId); drag = null; };
 function shortcut(key) {
-  if (key === 'Menu') { openTools(!toolsOpen); return; }
+  if (key === 'Menu') { show(!toolsOpen); return renderView(); }
   if (key === 'Back') {
-    if (listOpen) { listOpen = false; return list(); }
-    if (toolsOpen) { openTools(false); return; }
-    if (mode !== 'mirar') mode = 'mirar';
+    if (toolsOpen) back();
     else if (inside >= 0) inside = -1;
     else selected = -1;
     return renderView();
   }
   if (key === 'Near' || key === 'Far') {
-    if (!listOpen) setZoom(key === 'Near' ? 1 : -1);
+    if (tray !== 'people') setZoom(key === 'Near' ? 1 : -1);
   }
 }
 let padId = '', previous = [];

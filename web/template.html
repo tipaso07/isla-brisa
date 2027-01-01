@@ -24,14 +24,22 @@ input[type=range]{width:60%}
 #tools{right:calc(11px + clamp(34px,10vw,46px));gap:5px}
 #tools svg{width:24px;height:24px}
 canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-events:none;border-radius:0}
-#list{right:8px;bottom:calc(15px + clamp(34px,10vw,46px));gap:0;max-width:calc(100% - 16px);width:min(100% - 16px,264px);overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
-#list button{flex:0 0 33.333%;min-width:0;display:grid;justify-items:center;gap:0;background:transparent;color:white;padding:4px 0;font-size:13px;text-shadow:1.5px 0 #17323f,-1.5px 0 #17323f,0 1.5px #17323f,0 -1.5px #17323f;scroll-snap-align:start}
+:root{--btn:clamp(34px,10vw,46px)}
+/* The tray covers exactly what the three buttons covered. */
+#list{right:calc(11px + var(--btn));width:calc(var(--btn) * 3 + 10px);height:var(--btn);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;scroll-snap-type:x mandatory;align-items:stretch}
+#list button{flex:0 0 33.333%;min-width:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0;background:transparent;color:#fff;border-radius:6px;font-size:9px;line-height:11px;text-shadow:1px 0 #17323f,-1px 0 #17323f,0 1px #17323f,0 -1px #17323f;scroll-snap-align:start}
 #list span{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#list canvas{filter:drop-shadow(0 2px #17323f90)}
+#list b{display:contents}
+#list canvas.portrait{width:calc(var(--btn) - 12px);height:calc(var(--btn) - 12px)}
+#list canvas{filter:drop-shadow(0 1px #17323f90)}
+#list.edit{background:#fff3c6;border:2px solid #353d3b;border-radius:8px;box-shadow:0 2px #253c4266}
+#list.edit button{flex-basis:30%;color:#253c42;text-shadow:none;font-size:8px;line-height:10px;justify-content:center}
+#list.edit canvas.portrait{width:calc(var(--btn) - 16px);height:calc(var(--btn) - 16px)}
+#list.edit button canvas:only-child{width:calc(var(--btn) - 8px);height:calc(var(--btn) - 8px)}
+#list.edit button.on{background:#ffc94d}
+#list i{font:normal 18px/20px system-ui}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
 #thought{position:absolute;inset:8px auto auto 50%;transform:translateX(-50%);width:max-content;max-width:86%;background:#fff9e2;color:#17323f;box-shadow:0 2px #343a435c;border:2px solid #333f48;border-radius:10px;pointer-events:none;padding:6px 10px;font:bold clamp(11px,2.7vw,14px) system-ui;text-align:center}
-#items{justify-content:flex-start;flex-wrap:nowrap;max-width:100%;overflow-x:auto;padding:3px 0}
-#items button{flex-shrink:0}
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
 canvas.face{width:48px;height:96px;border-radius:0}
 #msg{color:#ffe9a8;text-align:center}#news,#info{font-size:12px;text-align:center}
@@ -46,7 +54,7 @@ canvas.face{width:48px;height:96px;border-radius:0}
 <div id="hud"></div>
 <div id="screen"><canvas id="c" width="960" height="640" tabindex="0" aria-label="Isla. Arrastra para recorrerla. Usa la rueda o dos dedos para el zoom."></canvas>
 <div id="thought" hidden aria-live="polite"></div>
-<div id="list" role="group" aria-label="Vecinos" hidden></div>
+<div id="list" role="group" aria-label="Vecinos o materiales" hidden></div>
 <div id="tools" hidden>
   <button id="store" title="Guardar" aria-label="Guardar"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36485b" d="M1 1H12L15 4V15H1Z"/><path fill="#4f97bd" d="M2 2H12L14 4V14H2Z"/><path fill="#f8e3b4" d="M4 2H11V6H4ZM4 8H12V14H4Z"/><path fill="#36485b" d="M8 2H10V5H8ZM5 10H11V11H5ZM5 12H10V13H5Z"/></svg></button>
   <button id="pencil" title="Editar isla" aria-label="Editar isla"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36394c" d="M1 15L2 10L11 1H13L15 3V5L6 14Z"/><path fill="#f7b734" d="M3 10L10 3L13 6L6 13Z"/><path fill="#f58476" d="M11 2L12 2L14 4V5L13 6L10 3Z"/><path fill="#ffe2a2" d="M3 10L6 13L3 13Z"/></svg></button>
@@ -54,8 +62,6 @@ canvas.face{width:48px;height:96px;border-radius:0}
 </div>
 <button id="menu" aria-label="Menú de la isla" aria-controls="tools" aria-expanded="false">‹</button></div>
 <div id="news"></div>
-<div class="row" id="modes"></div>
-<div class="row" id="items"></div>
 <div id="info"></div>
 <div class="row" id="choices"></div>
 <details><summary>🍳 Crear un plato</summary><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div></details>

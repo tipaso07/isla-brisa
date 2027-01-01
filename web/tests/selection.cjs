@@ -72,7 +72,8 @@ test('el carrusel, cambiar modo y la paleta no guardan ni reinician paseos',()=>
   const g=game();g.frame(350);
   g.elements.menu.onclick();g.elements.who.onclick();g.elements.list.children[0].onclick();
   assert.equal(g.run('selected'),0);
-  g.elements.modes.children[1].onclick(); g.elements.items.children[0].onclick();
+  g.elements.menu.onclick();g.elements.pencil.onclick();g.elements.list.children[0].onclick();g.elements.list.children[1].onclick();
+  assert.equal(g.run('mode'),'construir');
   assert.deepEqual(g.counts(),[0,2]);
   assert.equal(g.run('moves[0].fromX'),5);
   assert.equal(g.run('moves[1].fromX'),9);
@@ -106,6 +107,7 @@ test('menú cerrado, guardado manual, pensamiento y retratos sin contador',()=>{
   g.elements.menu.onclick();g.elements.who.onclick();
   assert.equal(g.elements.list.children.length,2);
   assert.equal(g.elements.list.children[1].children[1].text,'Vecino 1');
+  assert.equal(g.elements.tools.hidden,true);
   g.tapAt(195,199);assert.equal(g.run('selected'),-1);
   assert.equal(g.elements.tools.hidden,true);
   g.people[0].worried=1;
@@ -113,4 +115,17 @@ test('menú cerrado, guardado manual, pensamiento y retratos sin contador',()=>{
   assert.match(g.elements.thought.text,/me preocupa/);
   assert.deepEqual(g.counts(),[0,3]);
   g.elements.menu.onclick();g.elements.store.onclick();assert.deepEqual(g.counts(),[1,3]);
+});
+
+test('la bandeja sustituye a los botones, retrocede paso a paso y dibuja la plaza',()=>{
+  const g=game();g.frame(0);
+  g.run('state.objects=[[1,7,3,3],[2,12,8,8],[3,40,1,1]];draw();');
+  g.elements.menu.onclick();g.elements.pencil.onclick();
+  assert.equal(g.elements.tools.hidden,true);
+  g.elements.list.children[0].onclick();g.elements.menu.onclick();
+  assert.equal(g.run('tray'),'edit');assert.equal(g.run('category'),null);
+  g.elements.menu.onclick();
+  assert.equal(g.elements.tools.hidden,false);assert.equal(g.elements.list.hidden,true);
+  g.elements.pencil.onclick();g.tapAt(100,110);
+  assert.equal(g.run('toolsOpen'),false);assert.deepEqual(g.counts(),[0,2]);
 });
