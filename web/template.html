@@ -43,14 +43,28 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #list.edit button.on{background:#ffc94d}
 #list i{font:normal 18px/20px system-ui}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
-#card{position:absolute;top:6px;left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(380px,calc(100% - 12px));display:flex;flex-direction:column;gap:3px;background:#fff9e2;color:#17323f;border:2px solid #333f48;border-radius:10px;box-shadow:0 2px #343a435c;padding:5px 7px;font-size:11px;line-height:14px}
-#card.low{top:auto;bottom:calc(var(--btn) + 14px)}
-.cardHead{display:flex;align-items:center;gap:6px;font-size:13px}
-.cardHead b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#cardFace canvas.portrait{width:24px;height:24px}
-#thought{font-weight:700;font-size:12px}
-#choices{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
-#card button{flex-shrink:0;padding:3px 8px;font-size:12px;border:2px solid #353d3b;border-radius:7px;background:#fff3c6}
+/* One full-screen visit. Keep the UI at display scale, not at map zoom. */
+#card{position:absolute;inset:0;isolation:isolate;z-index:5;display:grid;grid-template-columns:55% 45%;grid-template-rows:minmax(0,1fr) 21%;
+  background:#82d6dd;color:#263e49;container-type:size}
+#card:before,#card:after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1}
+#card:before{background:linear-gradient(#8bd8e8 0 53%,#bbebdf 53% 57%,#72bd84 57% 62%,#94d97c 62% 66%,#ace78c 66% 100%)}
+#card:after{width:12%;height:4%;top:16%;left:54%;background:#e5f8f1;box-shadow:3cqw -2cqw #e5f8f1,9cqw 0 #e5f8f1,24cqw 1cqw #e5f8f1,30cqw -1cqw #e5f8f1,34cqw 1cqw #e5f8f1}
+#profile{margin:3.6cqh 0 0 2.5cqw;min-height:0;overflow:auto;scrollbar-width:thin;background:#fff7dc;border:2px solid #343f40;border-radius:12px;box-shadow:inset 0 -4px #edd69b,0 3px #32646766;padding:2.1cqw;font-size:clamp(10px,2.55cqw,18px);line-height:1.34}
+#card button,#journal button,#hud,#exitRoom{border:2px solid #353d3b;border-radius:8px;color:#263e49;background:#fff3c6;padding:5px 8px;box-shadow:inset 0 -3px #dcb573;white-space:nowrap}
+#cardName{font-size:clamp(14px,3.7cqw,26px);overflow-wrap:anywhere;line-height:1.05}
+#thought{margin:1.6cqh 0;font-size:clamp(11px,2.95cqw,21px);font-weight:650;overflow-wrap:anywhere}
+#info{color:#446063}
+#cardClose{position:absolute;right:2cqw;top:3cqh;min-width:36px;min-height:34px;font-size:16px;z-index:1}
+#social{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+#social button{font-size:clamp(10px,2.5cqw,16px);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#stage{display:flex;align-items:flex-end;justify-content:center;min-height:0}
+#fullBody{height:min(208px,73cqh);width:auto;max-width:100%;image-rendering:pixelated;pointer-events:none}
+#reply{color:#994627;min-height:1em;font-weight:bold;margin-top:4px}
+#choices{grid-column:1/-1;display:flex;gap:6px;align-items:stretch;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#417968 #a1d585;padding:2cqh 2.5cqw}
+#choices button{flex:1 0 auto;min-width:22%;font-size:clamp(11px,2.85cqw,18px)}
+#choices button.on{background:#ffcc6c;color:#442f1f;opacity:1}
+#card button:focus-visible,#journal button:focus-visible{outline:3px solid #115687;outline-offset:-4px}
+#game.inVisit #pointer,#game.inVisit #menu,#game.inVisit #hud,#game.inVisit #exitRoom{display:none}
 #alert{position:absolute;top:6px;left:6px;padding:5px 9px;background:#ffc94d;border:2px solid #353d3b}
 #editor{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#17323fe6;z-index:2}
 #editor .row{align-items:center}#editor button{padding:5px 10px}#editor input{width:140px;border-radius:8px;border:0;padding:5px 8px;text-align:center}
@@ -59,23 +73,83 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
 canvas.face{width:48px;height:96px;border-radius:0}
 #msg{color:#ffe9a8;text-align:center}#news{font-size:12px;text-align:center}
+#creatorPages{display:none}
+body:has(#game:not([hidden])){padding:0;gap:0;min-height:100dvh;justify-content:center;overflow:hidden}
+#game{width:min(100vw,150dvh,960px);gap:0}
+#screen{isolation:isolate;container-type:size;height:min(66.66667vw,100dvh,640px);flex-shrink:0}
+#hud,#exitRoom{position:absolute;top:5px;font-size:clamp(10px,2.4cqw,14px);opacity:.96}
+#hud{left:6px;padding:4px 7px 6px}
+#exitRoom{right:6px}
+#alert{top:39px;font-size:12px;max-width:76%}
+body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;transform:translateX(-50%);pointer-events:none;width:max-content;max-width:85%;background:#17323fef;border-radius:6px;padding:5px 9px;font-size:12px}
+#msg:empty{display:none}
+#journal{position:absolute;inset:0;z-index:4;padding:10px;background:#17323ff8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+#journal h3{margin:0;font-size:15px;color:#ffc94d}
+#journal input,#journal select{font:inherit;max-width:30%;box-sizing:border-box;padding:5px}
+#journal #reset{background:#ffd8c8}
+#journal small{font-size:11px}
+#screen button:focus-visible{outline:3px solid #fbad36;outline-offset:-3px}
+@media(max-width:520px),(max-height:360px){
+  #game{align-self:center}
+  #screen{--btn:clamp(32px,9.4cqw,44px)}
+  #journal{gap:4px;padding:6px}#news{font-size:11px}
+  #creatorPages{display:flex;align-items:center}#create{gap:4px}#cards fieldset:not(.active){display:none}
+  #create textarea{height:34px}
+  #create fieldset{display:grid;grid-template-columns:1fr 1fr;padding:4px;gap:3px;align-items:center;font-size:11px}
+  #create fieldset>label{width:100%;font-size:11px}#cards fieldset>input{min-width:0;width:92%}canvas.face{width:26px;height:52px}#create input[type=range]{width:45%}#create .row{gap:3px;align-items:center}
+  #create button{padding:5px 8px}
+}
+#plan{position:absolute;bottom:7px;left:6px;display:flex;gap:4px}
+#plan button{height:var(--btn);border:2px solid #343f40;border-radius:8px;padding:0 8px;background:#fff5cf;color:#273c3e;font-size:12px;box-shadow:inset 0 -3px #d9b979}
+#plan #confirmPlan{background:#c4ee9e;box-shadow:inset 0 -3px #87b56d}
+#plan #confirmPlan:disabled{background:#f5c2a7;color:#7b483b}
+#pointer{position:absolute;z-index:1;width:18px;height:18px;transform:translate(-50%,-50%);border:2px solid #fff9c6;box-shadow:0 0 0 2px #193649,inset 0 0 0 2px #193649;pointer-events:none}
+#pointer:after{content:"";position:absolute;top:7px;left:7px;width:4px;height:4px;background:#fff;box-shadow:0 0 0 1px #193649}
+#keys{position:fixed;inset:0;margin:auto;z-index:9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#183744fa}
+#typing{padding:4px 8px;border-bottom:2px solid #ffcb57;color:#fff5ce;font-weight:bold}
+#letters{width:min(96vw,460px);display:grid;grid-template-columns:repeat(10,1fr);gap:3px}
+#letters button{height:clamp(28px,11vh,42px);border-radius:5px;font-size:11px;padding:0;background:#fff1c7;box-shadow:inset 0 -3px #dbb576}
+#letters button:last-child{background:#a9e3a1}
+#letters button:focus,#create :focus,#screen :is(button,input,select):focus{outline:3px solid #ffac34;outline-offset:-3px}
+@media(max-width:520px),(max-height:360px){
+  body:has(#create:not([hidden])){padding:0;overflow:hidden;justify-content:center;height:100dvh}
+  #create{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);width:min(100vw,150dvh);height:min(100dvh,66.6667vw);box-sizing:border-box;padding:6px;grid-template-rows:32px minmax(0,1fr) 38px;gap:4px}
+  #create>b{text-align:center}#cards{grid-column:1;grid-row:2/4;max-height:100%;min-width:0}
+  #cards fieldset{grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%;margin:0;gap:6px;height:100%;align-content:center}
+  #cards fieldset>div:last-child{grid-column:1/-1}#cards fieldset>div:last-child label{font-size:11px}
+  #create>textarea{width:100%;box-sizing:border-box;height:48px}
+  #create>button{grid-column:2;grid-row:3}
+  #create>.row:not(#creatorPages){grid-column:2;grid-row:2;align-self:end;margin-bottom:6px}
+  #create>textarea{grid-column:2;grid-row:2;align-self:start;margin-top:10px}
+  #journal .row{width:100%;flex-wrap:nowrap;align-items:center}
+  #journal select,#journal input{max-width:25%;min-width:0}
+}
 </style>
 </head>
 <body>
+<div id="keys" role="dialog" aria-label="Teclado" aria-modal="true" hidden><div id="typing" aria-live="polite"></div><div id="letters"></div></div>
 <div id="msg" aria-live="polite"></div>
-<div id="create" hidden><b>Crea tus 3 personajes</b><div id="cards"></div><textarea id="code" rows="3" placeholder="Código de personajes" aria-label="Código de personajes"></textarea>
+<div id="create" hidden><b>Crea tus 3 personajes</b><div class="row" id="creatorPages"><button id="cardPrev" aria-label="Personaje anterior">‹</button><span id="pageNumber">1 / 3</span><button id="cardNext" aria-label="Personaje siguiente">›</button></div><div id="cards"></div><textarea id="code" rows="3" placeholder="Código de personajes" aria-label="Código de personajes"></textarea>
 <div class="row"><button id="export">Generar código</button><button id="import">Cargar código</button></div>
 <button id="start">Empezar</button></div>
 <div id="game" hidden>
-<div id="hud"></div>
-<div id="screen"><canvas id="c" width="960" height="640" tabindex="0" aria-label="Isla. Arrastra para recorrerla. Usa la rueda o dos dedos para el zoom."></canvas>
-<div id="card" hidden>
-  <div class="cardHead"><span id="cardFace"></span><b id="cardName"></b><button id="cardClose" aria-label="Cerrar ficha">✕</button></div>
-  <div id="thought" aria-live="polite"></div>
-  <div id="info"></div>
-  <div id="choices"></div>
+<div id="screen"><canvas id="c" width="960" height="640" tabindex="0" aria-label="Isla. Arrastra para recorrerla. Acerca con doble toque en terreno libre, rueda o pinza."></canvas>
+<div id="pointer" hidden></div>
+<button id="hud" aria-controls="journal" title="Noticias y cocina"></button>
+<div id="card" role="dialog" aria-modal="true" aria-labelledby="cardName" hidden>
+  <button id="cardClose" aria-label="Volver a la isla">‹</button>
+  <section id="profile">
+    <b id="cardName"></b>
+    <div id="thought"></div><div id="info"></div>
+    <div id="social"></div>
+    <div id="reply" role="status"></div>
+  </section>
+  <div id="stage"><canvas id="fullBody" width="160" height="208" aria-label="Aspecto y conjunto actual"></canvas></div>
+  <div id="choices" role="group" aria-label="Acciones"></div>
 </div>
+<button id="exitRoom" aria-label="Salir al mapa" hidden>‹ Isla</button>
 <button id="alert" hidden></button>
+<div id="plan" hidden><button id="cancelPlan">Cancelar</button><button id="confirmPlan">Colocar</button></div>
 <div id="list" role="group" aria-label="Vecinos o materiales" hidden></div>
 <div id="tools" hidden>
   <button id="store" title="Guardar" aria-label="Guardar"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36485b" d="M1 1H12L15 4V15H1Z"/><path fill="#4f97bd" d="M2 2H12L14 4V14H2Z"/><path fill="#f8e3b4" d="M4 2H11V6H4ZM4 8H12V14H4Z"/><path fill="#36485b" d="M8 2H10V5H8ZM5 10H11V11H5ZM5 12H10V13H5Z"/></svg></button>
@@ -83,11 +157,14 @@ canvas.face{width:48px;height:96px;border-radius:0}
   <button id="who" aria-label="Vecinos" aria-controls="list" aria-expanded="false"></button>
 </div>
 <div id="editor" role="dialog" aria-label="Editar vecinos" hidden><div id="chips"></div><div class="row"><button id="lookPrev" aria-label="Apariencia anterior">‹</button><canvas id="preview" width="16" height="32"></canvas><button id="lookNext" aria-label="Apariencia siguiente">›</button></div><input id="newName" maxlength="12" aria-label="Nombre" placeholder="Nombre"><div class="row"><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></div></div>
-<button id="menu" aria-label="Menú de la isla" aria-controls="tools" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#253c42" d="M8 3H11V5H9V7H7V9H9V11H11V13H8V11H6V9H4V7H6V5H8Z"/></svg></button></div>
+<div id="journal" hidden role="dialog" aria-label="Noticias y cocina">
+<button id="closeBook">‹ Isla</button>
 <div id="news"></div>
-<details><summary>🍳 Crear un plato</summary><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div></details>
+<h3>Crear un plato</h3><div class="row"><input id="dish" maxlength="20" placeholder="Nombre del plato"><select id="first" aria-label="Primera comida"></select><select id="second" aria-label="Segunda comida"></select><button id="invent">Crear</button></div>
 <small>Gráficos: LimeZu (limezu.itch.io)</small>
 <button id="reset">Reiniciar isla</button>
+</div>
+<button id="menu" aria-label="Menú de la isla" aria-controls="tools" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#253c42" d="M8 3H11V5H9V7H7V9H9V11H11V13H8V11H6V9H4V7H6V5H8Z"/></svg></button></div>
 </div>
 <script>
 /*SCRIPT*/

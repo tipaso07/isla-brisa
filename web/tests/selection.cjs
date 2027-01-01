@@ -7,37 +7,40 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').split('\nboot().catch')[0];
 
 function game() {
+  let tick;
   const events = {}; let saved = null;
   let now = 0, writes = 0, reads = 0;
   const people = [5, 9].map((x, i) => ({
-    x, y: 6, group: 0, home: -1, look: i, inside: -1, away: 0, name: 'Vecino ' + i
+    x, y: 6, group: 0, home: -1, look: i, outfit: 0, wardrobe: 1, hunger: 20, happiness: 60, inside: -1, away: 0, name: 'Vecino ' + i
   }));
   const data = { w: 40, h: 30, tiles: '0'.repeat(1200), people, objects: [],
-    level: 1, xp: 0, hour: 10, pairs: [], recipes: [], news: [] };
+    level: 1, xp: 0, hour: 10, pairs: [], recipes: [], news: [],
+    pantry: [2, 0, 1], gifts: [1, 1, 0, 0, 1, 0] };
   const context = new Proxy({}, {get: (o, k) => o[k] || (()=>{})});
   const elements = {};
   function element() {
-    return { children: [], dataset: {}, getContext: () => context,
+    return { children: [], dataset: {}, style:{}, focus(){}, getContext: () => context,
       getBoundingClientRect: () => ({left: 10, top: 20, width: 480, height: 320}),
       setPointerCapture() {}, setAttribute(k,v){this[k]=v;}, add() {}, append(...nodes) { this.children.push(...nodes); },
       get textContent(){return this.text;}, set textContent(v) { this.text = v; this.children.length = 0; } };
   }
   const env = vm.createContext({
+    setInterval: fn => { tick = fn; }, requestAnimationFrame: () => {},
     window: {addEventListener: (name, fn) => { events[name] = fn; }},
     document: {getElementById: id => elements[id] ||= element(), createElement: element},
     performance: {now: () => now}, Option: class {}, apiMock: {
       isla_state: () => { reads++; return JSON.stringify(data); },
-      isla_save: () => 'save-data'
+      isla_preview: () => 0, isla_save: () => 'save-data'
     },
     localStorage: {setItem: (key, value) => { writes++; saved = JSON.parse(value); }}
   });
   const run = code => vm.runInContext(code, env, {timeout: 2500});
-  run(source + '\napi=apiMock; read = value => value; cam={x:0,y:0}; zoom=1; art.person0={}; art.person1={}; refresh();');
+  run(source + '\napi=apiMock; read = value => value; cam={x:0,y:0}; zoom=1; art.person0={}; art.person1={}; loadCatalog([[1,2,3,-1],[1,2,2,-1],[1,5,5,3],[1,5,5,1],[2,2,3,-1],[3,6,9,3],[3,4,4,2],[1,2,3,-1]]); refresh();');
   people[0].x++; people[1].x--;
   run('refresh(true);');
   const event = (name, x, y, id = 1) => elements.c['onpointer'+name]({clientX:10+x/2,clientY:20+y/2,pointerId:id});
   const tapAt = (x,y) => {event('down',x,y); event('up',x,y);};
-  return { run, people, event, tapAt, elements, events, data, saved: () => saved, frame(t) {now=t;run('draw()');},
+  return { run, people, event, tapAt, elements, events, data, tick: () => tick(), saved: () => saved, frame(t) {now=t;run('draw()');},
     counts: () => [writes, reads], positions: () => JSON.parse(run('JSON.stringify(visiblePeople.map(o => o.x))')) };
 }
 
@@ -53,7 +56,9 @@ test('no saltos al seleccionar en las dos direcciones', () => {
     }
     assert.deepEqual(g.counts(),[0,2]);
     g.run('refresh()'); assert.deepEqual(g.positions(),xs);
-    g.frame(700); assert.deepEqual(g.positions(),[192,256]);
+    g.frame(700); assert.deepEqual(g.positions(),xs);
+    g.elements.cardClose.onclick();
+    g.frame(1400-ms); assert.deepEqual(g.positions(),[192,256]);
     g.run('refresh(true)'); assert.deepEqual(g.positions(),[192,256]);
   }
 });
@@ -86,9 +91,25 @@ test('arrastre, cancelación y pinza no tocan el mundo; editar sí guarda',()=>{
   for (const [name,x,id] of [['down',90,1],['move',160,1],['up',160,1],['down',90,1],['cancel',90,1],['up',90,1],
     ['down',90,1],['down',150,2],['move',190,2],['up',190,2],['up',90,1]]) g.event(name,x,70,id);
   assert.deepEqual(g.counts(),[0,2]);
-  g.tapAt(100,110);assert.deepEqual(g.counts(),[1,3]);
+  g.tapAt(100,110);assert.deepEqual(g.counts(),[0,2]);
+  g.elements.confirmPlan.onclick();assert.deepEqual(g.counts(),[1,3]);
   assert.equal(g.run('moves[1].fromX'),9);
 });
+test('mover solo aplica al confirmar; no cobra ni guarda al cancelar o rechazar',()=>{
+  const g=game();g.data.objects=[[9,2,2,1]];
+  g.run("refresh();show(true,'edit');mode='mover';api.isla_move=(...a)=>{api.args=a;return 0}");
+  g.tapAt(100,110);g.tapAt(430,300);
+  assert.equal(g.run('origin[0]'),9);assert.equal(g.elements.confirmPlan.hidden,false);
+  g.elements.cancelPlan.onclick();assert.equal(g.run('plan'),null);
+  assert.deepEqual(g.counts(),[0,3]);
+  g.tapAt(100,110);g.run('api.isla_preview=()=>4');g.tapAt(430,300);
+  assert.equal(g.elements.confirmPlan.disabled,true);g.elements.confirmPlan.onclick();
+  assert.deepEqual(g.counts(),[0,3]);
+  g.run('api.isla_preview=()=>0');g.tapAt(430,300);g.elements.confirmPlan.onclick();
+  assert.equal(g.run('JSON.stringify(api.args)'),'[2,1,11,5]');
+  assert.deepEqual(g.counts(),[1,4]);assert.equal(g.run('origin'),null);
+});
+
 test('el mar cubre el borde y no admite construcción',()=>{
   const g=game();g.frame(0);
   g.run('state.w=20;state.h=15;zoom=1;draw();');
@@ -137,9 +158,10 @@ test('la ficha junta pensamiento y acciones, y la comida se abre dentro',()=>{
   g.tapAt(g.positions()[0]+16,6*32+14);
   assert.equal(g.elements.card.hidden,false);
   const names=()=>g.elements.choices.children.map(b=>b.text);
-  assert.deepEqual(names(),['Comer','Viajar']);
+  assert.deepEqual(names(),['Comida','Vestimenta','Regalar']);
   g.elements.choices.children[0].onclick();
-  assert.equal(names()[1],'Arroz');assert.deepEqual(g.counts(),[0,2]);
+  assert.deepEqual(names(), ['‹ Volver','Arroz ×2','Pan ×1']);assert.deepEqual(g.counts(),[0,2]);
+  g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,false);
   g.elements.cardClose.onclick();assert.equal(g.elements.card.hidden,true);
 });
 
@@ -160,13 +182,18 @@ test('Esc, la puerta y una casa retirada cierran la ficha al salir', () => {
     g.run('inside=17;selected=0;refresh()');
     assert.equal(g.elements.card.hidden, false);
     g.elements.choices.children[0].onclick();
-    if (exit === 'tecla') g.events.keydown({ key: 'Escape', target: {closest: () => null} });
-    if (exit === 'puerta') g.tapAt(480, 600);
+    if (exit !== 'retirada') {
+      const esc = () => g.events.keydown({ key: 'Escape', target: {closest: () => null} });
+      esc(); assert.equal(g.run('page'), ''); assert.equal(g.run('selected'),0);
+      esc(); assert.equal(g.run('inside'), 17); assert.equal(g.run('selected'),-1);
+      if (exit === 'tecla') esc();
+      else g.tapAt(480, 600);
+    }
     if (exit === 'retirada') { g.data.objects = []; g.run('refresh()'); }
     assert.equal(g.run('inside'), -1);
     assert.equal(g.run('selected'), -1);
     assert.equal(g.elements.card.hidden, true);
-    assert.equal(g.run('foodOpen'), false);
+    assert.equal(g.run('page'), '');
     assert.equal(g.counts()[0], 0);
   }
 });
@@ -215,4 +242,105 @@ test('guardado v6 sin metadatos, datos inválidos y reinicio no resucitan la par
   g.run("playing=true;localStorage.removeItem=()=>{};globalThis.location={reload(){}};$('reset').onclick();$('reset').onclick()");
   g.events.pagehide();
   assert.equal(g.counts()[0],0);
+});
+
+test('la visita pausa el reloj y al salir no avanza de golpe', () => {
+  const g=game(); g.run('let calls=0;api.isla_tick=()=>calls++;play()');
+  g.run('selected=0;renderView()');
+  g.tick();g.tick();g.tick();
+  assert.equal(g.run('calls'),0);
+  assert.equal(g.elements.card.hidden,false);
+  g.run("shortcut('Back')");g.tick();
+  assert.equal(g.run('calls'),1);
+  assert.equal(g.elements.card.hidden,true);
+});
+
+test('armario personal: regalar no viste, cambiar no modifica el look', () => {
+  const g=game();
+  g.run('selected=0;renderView()');
+  const buttons=()=>g.elements.choices.children;
+  const names=()=>buttons().map(b=>b.text);
+  buttons()[1].onclick();
+  assert.deepEqual(names(), ['‹ Volver','Inicial']);
+  buttons()[0].onclick();
+  buttons()[2].onclick();
+  assert.match(names()[1], /Cielo/);
+  g.run('api.isla_give=(i,k)=>{if(i!==0||k!==0) throw Error();return true}');
+  g.people[0].wardrobe=3;g.data.gifts[0]=0;
+  buttons()[1].onclick();
+  assert.ok(!names().some(name=>name.includes('Cielo')));
+  buttons()[0].onclick();buttons()[1].onclick();
+  assert.deepEqual(names(), ['‹ Volver','Inicial','Cielo']);
+  assert.equal(g.people[0].outfit,0);
+  g.run('api.isla_wear=(i,k)=>i===0&&k===1');
+  g.people[0].outfit=1;buttons()[2].onclick();
+  assert.equal(g.run('state.people[0].look'),0);
+  assert.equal(g.run('state.people[0].outfit'),1);
+  g.run('selected=1;renderView()');
+  buttons()[1].onclick();
+  assert.deepEqual(names(), ['‹ Volver','Inicial']);
+  assert.deepEqual(g.counts(),[2,4]);
+});
+
+test('el paso por la puerta no duplica al vecino, la salida alcanza el felpudo', () => {
+  const g=game();
+  g.data.objects=[[17,2,2,1]];
+  g.people[0].inside=17;g.people[0].x=5;
+  g.run('refresh(true)');
+  assert.equal(g.run('atDoor(0)'), true);
+  g.frame(570);
+  assert.equal(g.run('atDoor(0)'),false);
+  g.run("inside=17;indoor.clear();draw()");
+  for(let k=1;k<=14;k++)g.frame(570+k*50);
+  g.people[0].inside=-1;g.run('refresh(true)');
+  assert.equal(g.run('indoor.get(0).leaving'),true);
+  assert.equal(g.run('visiblePeople.some(v=>v.i===0)'),false);
+  for(let k=1;k<=65;k++)g.frame(1270+k*50);
+  assert.equal(g.run('indoor.has(0)'),false);
+  g.tapAt(480,600);assert.equal(g.run('inside'),-1);
+});
+
+
+test('doble toque en terreno libre alterna el zoom, nunca en agua, edición ni interiores',()=>{
+  const g=game();
+  g.run("zoom=1.5;state.tiles='0'.repeat(1200);draw()");
+  g.tapAt(156,118);g.tapAt(156,118);assert.equal(g.run('zoom'),2);
+  g.run("state.tiles='2'.repeat(1200)");
+  g.tapAt(130,130);g.tapAt(130,130);assert.equal(g.run('zoom'),2);
+  g.run("mode='construir';item=1");
+  g.tapAt(130,130);g.tapAt(130,130);
+  assert.equal(g.run('zoom'),2);assert.deepEqual(g.counts(),[0,2]);
+});
+test('flechas, Enter, Esc y menú usan una sola acción y respetan la visita',()=>{
+  const g=game();g.frame(350);
+  const press=key=>g.events.keydown({key,target:{closest:()=>null}});
+  g.run('cursor.x=160;cursor.y=208');
+  press('ArrowRight');assert.equal(g.run('cursor.x'),192);
+  press('Enter');assert.equal(g.run('selected'),0);
+  press('ArrowRight');assert.equal(g.run('cursor.x'),192);
+  press('Escape');press('m');assert.equal(g.run('toolsOpen'),true);
+  press('Escape');assert.equal(g.run('toolsOpen'),false);assert.deepEqual(g.counts(),[0,2]);
+});
+test('mando estándar simulado: conexión, pulsación única, desconexión, sin pasos fantasma',()=>{
+  const g=game();
+  g.run(`const pad={id:'Prueba',index:0,mapping:'standard',buttons:Array.from({length:16},()=>({pressed:false})),axes:[0,0]};
+    let active=[pad];globalThis.navigator={getGamepads:()=>active};gamepad()`);
+  g.run('pad.buttons[9].pressed=true;gamepad();gamepad()');
+  assert.equal(g.run('toolsOpen'),true);
+  g.run('active=[];gamepad();active=[pad];gamepad();gamepad()');
+  assert.equal(g.run('toolsOpen'),true);
+  g.run('pad.buttons[9].pressed=false;gamepad();pad.buttons[1].pressed=true;gamepad()');
+  assert.equal(g.run('toolsOpen'),false);
+  g.run('pad.axes=[1,0];pad.buttons[15].pressed=true;gamepad();gamepad()');
+  assert.equal(g.run('cursor.x'),512);assert.deepEqual(g.counts(),[0,2]);
+});
+test('teclado del mando escribe, borra, confirma y permite cancelar sin cambiar el nombre',()=>{
+  const g=game();
+  g.run("const targetName={maxLength:12,value:''}; openKeys(targetName);");
+  const keys=()=>g.elements.letters.children;
+  const key=ch=>keys().find(b=>b.text===ch).onclick();
+  key('L');key('a');key('⌫');key('i');key('a');key('Listo');
+  assert.equal(g.run('targetName.value'),'Lia');
+  g.run('openKeys(targetName)');key('a');g.run("command('Back')");
+  assert.equal(g.run('targetName.value'),'Lia');
 });

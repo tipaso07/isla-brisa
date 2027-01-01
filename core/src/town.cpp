@@ -28,7 +28,7 @@ Group groupOf(const Personality& p) {
     return social ? Group::Calm : Group::Dreamer;
 }
 
-Town::Town(std::uint32_t seed) : rng_(seed ? seed : 1) { people_.reserve(kMaxCharacters); }
+Town::Town(std::uint32_t seed) : rng_(seed ? seed : 1) { people_.reserve(kMaxCharacters); stock(true); }
 
 int Town::random(int n) {
     // xorshift32: same seed, same story, on the board and on the web.
@@ -165,6 +165,51 @@ bool Town::chat(int a, int b) {
     return true;
 }
 
+// A daily delivery is a floor, not a stack of supplies earned by reloading.
+void Town::stock(bool initial) {
+    if (initial) {
+        pantry_.fill(0);
+        gifts_.fill(0);
+    }
+    for (int i = 0; i < kFoodCount; ++i)
+        pantry_[i] = std::max(pantry_[i], initial ? 2 : 1);
+    for (int i = 0; i < static_cast<int>(recipes_.size()); ++i)
+        pantry_[kFoodCount + i] = std::max(1, pantry_[kFoodCount + i]);
+    for (int i = 0; i < kGifts; ++i)
+        gifts_[i] = std::max(gifts_[i], initial ? 2 : 1);
+}
+
+bool Town::serve(int id, int food) {
+    if (food < 0 || food >= kFoodCount + static_cast<int>(recipes_.size()) || pantry_[food] == 0)
+        return false;
+    if (!feed(id, food)) return false;
+    --pantry_[food];
+    return true;
+}
+
+bool Town::give(int id, int gift) {
+    if (!valid(id) || gift < 0 || gift >= kGifts || !gifts_[gift] || people_[id].away) return false;
+    Character& c = people_[id];
+    if (gift < kOutfits - 1) {
+        const int bit = 1 << (gift + 1);
+        if (c.wardrobe & bit) return false;
+        c.wardrobe |= bit;
+    } else {
+        if (c.happiness == 100) return false;
+        c.happiness = clamp(c.happiness + (gift == kOutfits - 1 ? 8 : 12), 0, 100);
+    }
+    --gifts_[gift];
+    return true;
+}
+
+bool Town::wear(int id, int outfit) {
+    if (!valid(id) || outfit < 0 || outfit >= kOutfits || people_[id].away) return false;
+    Character& c = people_[id];
+    if (!(c.wardrobe & (1 << outfit))) return false;
+    c.outfit = outfit;
+    return true;
+}
+
 bool Town::feed(int id, int food) {
     const int foods = kFoodCount + static_cast<int>(recipes_.size());
     if (!valid(id) || food < 0 || food >= foods) return false;
@@ -219,6 +264,7 @@ int Town::invent(const std::string& name, int first, int second) {
         if (sameRecipe(r, name, first, second)) return kDuplicateRecipe;
     }
     if (static_cast<int>(recipes_.size()) >= kMaxRecipes) return -1;
+    pantry_[kFoodCount + recipes_.size()] = 1;
     recipes_.push_back({name, first, second});
     return kFoodCount + static_cast<int>(recipes_.size()) - 1;
 }
@@ -277,6 +323,7 @@ bool Town::answerBreakup(int a, int b, bool saveCouple) {
 void Town::passHour() {
     ++hour_;
     const bool newDay = hour_ % 24 == 0;
+    if (newDay) stock(false);
     for (int i = 0; i < size(); ++i) {
         Character& c = people_[i];
         if (newDay) {
@@ -346,6 +393,30 @@ std::vector<Event> Town::takeNews() {
     std::vector<Event> out;
     out.swap(news_);
     return out;
+}
+
+// Append the new fields after all v6 data so earlier saves remain readable.
+void Town::saveItems(Writer& out) const {
+    for (int i = 0; i < kFoodCount + static_cast<int>(recipes_.size()); ++i) out.put(pantry_[i]);
+    for (int n : gifts_) out.put(n);
+    for (const auto& c : people_) {
+        out.put(c.wardrobe);
+        out.put(c.outfit);
+    }
+}
+
+bool Town::loadItems(Reader& in, int version) {
+    stock(true);
+    if (version == 6) return in.ok();
+    for (int i = 0; i < kFoodCount + static_cast<int>(recipes_.size()); ++i)
+        pantry_[i] = static_cast<int>(in.get(0, 2));
+    for (int& n : gifts_) n = static_cast<int>(in.get(0, 2));
+    for (auto& c : people_) {
+        c.wardrobe = static_cast<int>(in.get(1, (1 << kOutfits) - 1));
+        c.outfit = static_cast<int>(in.get(0, kOutfits - 1));
+        if (!(c.wardrobe & 1) || !(c.wardrobe & (1 << c.outfit))) return false;
+    }
+    return in.ok();
 }
 
 } // namespace isla

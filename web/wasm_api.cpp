@@ -71,6 +71,20 @@ API(isla_decode) const char* isla_decode() {
 }
 API(isla_tick) void isla_tick() { game->tick(); }
 API(isla_catch_up) void isla_catch_up(int hours) { game->catchUp(hours); }
+// Read once at boot: footprint, level and position of the entrance all come from the map.
+API(isla_catalog) const char* isla_catalog() {
+    std::string s = "[";
+    for (int i = 0; i <= static_cast<int>(Kind::Arbor); ++i) {
+        const auto& k = info(static_cast<Kind>(i));
+        if (i) s += ',';
+        s += "[" + num(k.level) + "," + num(k.width) + "," + num(k.height) + "," +
+             num(k.hasDoor ? k.doorX : -1) + "]";
+    }
+    return reply(s + "]");
+}
+API(isla_preview) int isla_preview(int op, int x, int y, int value, int sx, int sy) {
+    return static_cast<int>(game->preview(static_cast<Game::Edit>(op), {x, y}, value, {sx, sy}));
+}
 API(isla_paint) int isla_paint(int x, int y, int tile) {
     return static_cast<int>(game->paint({x, y}, static_cast<Tile>(tile)));
 }
@@ -79,6 +93,11 @@ API(isla_place) int isla_place(int x, int y, int kind) {
 }
 API(isla_erase) int isla_erase(int x, int y) { return static_cast<int>(game->erase({x, y})); }
 API(isla_undo) int isla_undo() { return static_cast<int>(game->undo()); }
+API(isla_move) int isla_move(int x, int y, int nx, int ny) {
+    return static_cast<int>(game->relocate({x, y}, {nx, ny}));
+}
+API(isla_give) int isla_give(int id, int gift) { return game->give(id, gift); }
+API(isla_wear) int isla_wear(int id, int outfit) { return game->wear(id, outfit); }
 API(isla_feed) int isla_feed(int id, int food) { return game->feed(id, food); }
 API(isla_worry) int isla_worry(int id) { return game->solveWorry(id); }
 API(isla_reconcile) int isla_reconcile(int a, int b) { return game->reconcile(a, b); }
@@ -100,6 +119,16 @@ API(isla_state) const char* isla_state() {
         if (s.back() != '[') s += ',';
         s += "[" + num(o.id) + "," + num(static_cast<int>(o.kind)) + "," + num(o.pos.x) + "," + num(o.pos.y) + "]";
     }
+    s += "],\"pantry\":[";
+    for (int i = 0; i < kFoodCount + static_cast<int>(t.recipes().size()); ++i) {
+        if (i) s += ',';
+        s += num(t.portions(i));
+    }
+    s += "],\"gifts\":[";
+    for (int i = 0; i < kGifts; ++i) {
+        if (i) s += ',';
+        s += num(t.presents(i));
+    }
     s += "],\"people\":[";
     for (int i = 0; i < t.size(); ++i) {
         const Character& c = t.character(i);
@@ -109,7 +138,8 @@ API(isla_state) const char* isla_state() {
         quote(s, c.profile.name);
         s += ",\"group\":" + num(static_cast<int>(groupOf(c.profile.personality))) + ",\"x\":" + num(a.pos.x) +
              ",\"y\":" + num(a.pos.y) + ",\"inside\":" + num(a.inside) + ",\"hunger\":" + num(c.hunger) +
-             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) + ",\"home\":" + num(game->home(i)) + "}";
+             ",\"happiness\":" + num(c.happiness) + ",\"worried\":" + num(c.worried) + ",\"away\":" + num(c.away) + ",\"look\":" + num(c.profile.look) +
+             ",\"outfit\":" + num(c.outfit) + ",\"wardrobe\":" + num(c.wardrobe) + ",\"home\":" + num(game->home(i)) + "}";
     }
     s += "],\"recipes\":[";
     for (const Recipe& r : t.recipes()) {

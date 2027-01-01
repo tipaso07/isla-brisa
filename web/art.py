@@ -3,12 +3,21 @@
 The sprites are licensed and are not in this repository. Unzip your copy anywhere
 under assets/ (files are found by name); without them the game uses plain shapes.
 """
-import base64, io, json, pathlib
+import base64, io, json, os, pathlib
 
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / 'assets'
 files = {p.name: p for p in ROOT.rglob('*.png')}
+# Optional, read-only source. Never copy the graphics packs into Git.
+extra = os.environ.get('ISLA_BRISA_RESOURCES')
+packs = pathlib.Path(extra) if extra else ROOT.parent.parent / 'resources'
+if packs.is_dir():
+    for p in packs.rglob('*.png'):
+        if '16x16' in p.parts and 'Character_Generator' in p.parts:
+            files.setdefault(p.name, p)
+        elif '16x16_' in p.name and 'Doormat' in p.name:
+            files.setdefault(p.name, p)
 
 
 def load(name):
@@ -124,6 +133,35 @@ def earthy(r, g, b):
     return r > g > b and r - b > 40
 
 
+def character_layers(add):
+    """20 looks, 5 wearable layers. Names point only at the adult 16x32 sheets."""
+    def layer(name):
+        src = load(name)
+        if src is None or src.width < 384 or src.height < 96:
+            return None
+        return src.crop((0, 0, 384, 96))
+
+    looks = []
+    for i in range(20):
+        body = layer(f'Body_{1 + i % 6:02d}.png')
+        eyes = layer(f'Eyes_{1 + i % 4:02d}.png')
+        hair = layer(f'Hairstyle_{1 + i // 2:02d}_{1 + i % 2:02d}.png')
+        if any(part is None for part in (body, eyes, hair)):
+            return False
+        body.alpha_composite(eyes)
+        looks.append((body, hair))
+    outfits = [layer(f'Outfit_01_{i:02d}.png') for i in range(1, 6)]
+    if any(part is None for part in outfits):
+        return False
+    # The browser caches body + clothing + hair, not 20 x 5 baked PNGs.
+    for i, (body, hair) in enumerate(looks):
+        add(f'body{i}', body, trim=False)
+        add(f'hair{i}', hair, trim=False)
+    for i, shirt in enumerate(outfits):
+        add(f'outfit{i}', shirt, trim=False)
+    return True
+
+
 def collect():
     art = {}
 
@@ -166,10 +204,9 @@ def collect():
     add('workshop', single('Villas', 'Tree_House_House_1'))
     for kind, design in ROOMS.items():
         add(f'room{kind}', room(*design), trim=False)
-    for i in range(20):
-        sheet = load(f'Premade_Character_{i + 1:02d}.png')
-        if sheet is not None:  # only the standing and walking rows
-            add(f'person{i}', sheet.crop((0, 0, 384, 96)), trim=False)
+    add('mat', single('Villas', 'Villa_Doormat_1'))
+    # Do not substitute pre-dressed sheets: they tie clothing to appearance.
+    character_layers(add)
     return art
 
 

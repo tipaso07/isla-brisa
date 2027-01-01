@@ -30,8 +30,14 @@ public:
     Result place(Point p, Kind kind);
     Result erase(Point p);
     Result undo();
+    Result relocate(Point from, Point to);
+    // Preview the same validation as a real edit, without mutating the island.
+    enum class Edit { Paint, Place, Erase, Move };
+    Result preview(Edit action, Point at, int value, Point from = {}) const;
 
     bool feed(int id, int food);
+    bool give(int id, int gift) { return town_.give(id, gift); }
+    bool wear(int id, int outfit) { return town_.wear(id, outfit); }
     bool solveWorry(int id);
     bool reconcile(int a, int b);
     bool travel(int id);

@@ -15,6 +15,8 @@ constexpr int kChatsPerDay = 3;   // per pair
 constexpr int kMealsPerDay = 3;   // per character
 constexpr int kMaxOfflineHours = 72;
 constexpr int kMaxRecipes = 8;    // dishes invented by the player
+constexpr int kOutfits = 5; // 0 = the common starting outfit
+constexpr int kGifts = kOutfits - 1 + 2; // four outfits, a plant and a keepsake
 constexpr int kTripXp = 10;
 
 enum class Group : std::uint8_t { Calm, Spark, Leader, Dreamer }; // Tranqui, Chispa, Líder, Soñador
@@ -47,6 +49,8 @@ struct Profile {
 
 struct Character {
     Profile profile;
+    int outfit = 0;
+    int wardrobe = 1; // bit 0 is always owned, independently of the look
     int hunger = 20;    // 0 full .. 100 starving
     int happiness = 60; // 0 .. 100
     bool worried = false;
@@ -90,7 +94,15 @@ public:
 
     // The map calls this when two characters are next to each other.
     bool chat(int a, int b);
+    // Autonomous shop meals do not come from the player's pantry.
     bool feed(int id, int food);
+    bool serve(int id, int food);
+    bool give(int id, int gift);
+    bool wear(int id, int outfit);
+    int portions(int food) const { return pantry_.at(food); }
+    int presents(int gift) const { return gifts_.at(gift); }
+    void saveItems(Writer& out) const;
+    bool loadItems(Reader& in, int version);
     bool solveWorry(int id);
     bool reconcile(int a, int b);
     bool travel(int id);
@@ -149,6 +161,9 @@ private:
     std::array<Pair, kMaxCharacters * kMaxCharacters> pairs_{};
     std::vector<Event> news_;
     std::vector<Recipe> recipes_;
+    std::array<int, kFoodCount + kMaxRecipes> pantry_{};
+    std::array<int, kGifts> gifts_{};
+    void stock(bool initial);
     std::uint32_t rng_;
     int hour_ = 8; // a new island starts in the morning
     int xp_ = 0;

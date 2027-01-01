@@ -225,6 +225,10 @@ void Game::forgetRoutes() {
 Result Game::after(Result result) {
     if (result == Result::Ok) {
         forgetRoutes();
+        // A building keeps its ID on relocation and undo, but its door moves.
+        for (auto& w : walkers_) {
+            if (const auto* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
+        }
         assignHomes(); // a house may have been built or removed
         sendVisitorsOut();
     }
@@ -235,12 +239,30 @@ bool Game::after(bool done) {
     return done;
 }
 
+Result Game::preview(Edit action, Point at, int value, Point from) const {
+    Map trial = map_;
+    switch (action) {
+        case Edit::Paint:
+            if (value < 0 || value > static_cast<int>(Tile::Sand)) return Result::Locked;
+            return trial.paint(at, static_cast<Tile>(value), actors());
+        case Edit::Place:
+            if (value < 0 || value > static_cast<int>(Kind::Arbor)) return Result::Locked;
+            return trial.place(at, static_cast<Kind>(value), actors());
+        case Edit::Erase: return trial.erase(at, actors());
+        case Edit::Move: return trial.relocate(from, at, actors());
+    }
+    return Result::Locked;
+}
+
 Result Game::paint(Point p, Tile tile) { return after(map_.paint(p, tile, actors())); }
 Result Game::place(Point p, Kind kind) { return after(map_.place(p, kind, actors())); }
 Result Game::erase(Point p) { return after(map_.erase(p, actors())); }
+Result Game::relocate(Point from, Point to) {
+    return after(map_.relocate(from, to, actors()));
+}
 Result Game::undo() { return after(map_.undo(actors())); }
 
-bool Game::feed(int id, int food) { return after(town_.feed(id, food)); }
+bool Game::feed(int id, int food) { return after(town_.serve(id, food)); }
 bool Game::solveWorry(int id) { return after(town_.solveWorry(id)); }
 bool Game::reconcile(int a, int b) { return after(town_.reconcile(a, b)); }
 bool Game::travel(int id) {
@@ -258,7 +280,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(6); // format version
+    out.put(7); // version 7 appends pantry, gifts and individual wardrobes
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -270,13 +292,14 @@ std::string Game::save() const {
         out.put(w.wait);
         out.put(w.home);
     }
+    town_.saveItems(out);
     return out.data;
 }
 
 bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
-    in.get(6, 6);
+    const int version = static_cast<int>(in.get(6, 7));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
@@ -288,7 +311,7 @@ bool Game::load(const std::string& data) {
         w.wait = static_cast<int>(in.get(-1000, 1000));
         w.home = static_cast<int>(in.get(kNoObject, 1000000));
     }
-    if (!in.ok() || !in.done()) return false;
+    if (!next.town_.loadItems(in, version) || !in.done()) return false;
     *this = next;
     return true;
 }

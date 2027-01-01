@@ -7,6 +7,27 @@ Juego original de vida en una isla, para una placa Waveshare ESP32-S3-Touch-LCD-
 
 `web/index.html` es el primer boceto del mapa, solo en JavaScript.
 
+## Cómo probar esta fase
+
+- Al crear al vecino eliges nombre y apariencia, no ropa. Todos empiezan con el mismo conjunto. En la visita, **Regalar** añade una prenda solo al armario de ese vecino y **Vestimenta** permite ponérsela. **Comida** usa la despensa compartida. Cada día de juego se repone una unidad de lo agotado hasta que se integre la tienda.
+- El guardado 7 importa el formato 6. Haz una copia de tu partida antes de volver a una versión anterior.
+- Para componer los personajes por capas, coloca los paquetes originales extraídos en `resources/` junto a la carpeta del repositorio, o define `ISLA_BRISA_RESOURCES` antes de compilar. Los demás gráficos se siguen leyendo desde `assets/`. No publiques las imágenes ni el HTML compilado que las incluye.
+- Doble toque en terreno libre para cambiar el zoom. En el editor, toca el destino y confirma; al mover, primero elige el objeto. Cancelar no modifica la isla.
+
+### Controles web
+
+| Acción | Mando estándar del navegador | Teclado |
+|---|---|---|
+| Mover el cursor o el foco | Cruceta o palanca izquierda | Flechas |
+| Elegir / volver un paso | A / B | Enter / Esc |
+| Abrir o cerrar menú | Start | M |
+| Vecinos / editor | X / Y | X / Y |
+| Alternar paleta y mapa / deshacer en el editor | X / Y | X / Y |
+| Cambiar vecino en su pantalla | L1 / R1 | Q / E |
+| Alejar / acercar | L2 / R2 | − / + |
+
+En edición, elige un material y pulsa X para pasar al mapa. A muestra la vista previa; A otra vez confirma. B cancela. Para escribir un nombre con el mando, selecciona el campo y pulsa A. El modelo físico y el firmware aún necesitan pruebas.
+
 ## Carpetas
 | Carpeta | Contenido | Estado |
 |---|---|---|

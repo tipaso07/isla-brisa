@@ -1,6 +1,6 @@
 // Screen and controls only: every game rule lives in core/ (C++).
 const KEY = 'isla-brisa-v2', T = 32, WIDTH = 960, HEIGHT = 640;
-let zoom = 1.5, playing = false;
+let zoom = 1.5, playing = false; // simulation starts after loading the island
 // Reserve one tile of ocean around the largest view. Even tile sizes keep
 // half-tile shoreline segments aligned with whole pixels.
 function overview(map) {
@@ -13,17 +13,20 @@ const GROUPS = [['Tranqui', '#3f9d5a'], ['Chispa', '#e8b51e'], ['Líder', '#d948
 const BONDS = ['desconocidos', 'enemigos', 'conocidos', 'amigos', 'mejores amigos', 'pareja'];
 const ITEMS = [ // [name, level, tile, kind, width, height, colour]
   ['Pasto', 1, 0], ['Camino', 1, 1], ['Agua', 1, 2], ['Arena', 2, 3],
-  ['Árbol', 1, null, 0, 2, 3], ['Banca', 1, null, 1, 2, 2], ['Casa', 1, null, 2, 5, 5, '#d9644a'],
-  ['Tienda', 1, null, 3, 5, 5, '#4a8fd9'], ['Fuente', 2, null, 4, 2, 3], ['Café', 3, null, 5, 6, 9, '#9b6a45'],
-  ['Taller', 3, null, 6, 4, 4, '#7a67b8'],
-  // On the map but not in the editor: the town fountain, and plans the shop cannot sell yet.
-  ['Plaza', 99, null, 7, 2, 3], ['Flores', 99, null, 8, 1, 1], ['Farol', 99, null, 9, 1, 2],
-  ['Cesta', 99, null, 10, 2, 1], ['Buzón', 99, null, 11, 1, 1], ['Glorieta', 99, null, 12, 3, 3]];
+];
+// The editor supplies localised names and fallback colours, never dimensions.
+function loadCatalog(rows) {
+  const names = ['Árbol','Banca','Casa','Tienda','Fuente','Café','Taller','Plaza','Flores','Farol','Cesta','Buzón','Glorieta'];
+  const colours = {2:'#d9644a', 3:'#4a8fd9', 5:'#9b6a45', 6:'#7a67b8'};
+  ITEMS.length = 4;
+  rows.forEach(([level,w,h,door],kind) =>
+    ITEMS.push([names[kind] || '?', level, null, kind, w, h, colours[kind], door]));
+}
 // A kind this screen does not know yet must never stop the drawing.
 const itemOf = kind => ITEMS.find(i => i[3] === kind) || ['?', 99, null, kind, 1, 1];
 const CATEGORIES = [['Terreno', it => it[2] !== null], ['Jardín', it => [0, 1, 4].includes(it[3])],
   ['Edificios', it => [2, 3, 5, 6].includes(it[3])]];
-const ERRORS = ['', 'Se desbloquea en un nivel mayor.', 'Se sale de la isla.', '', 'Ese espacio está ocupado.',
+const ERRORS = ['', 'No disponible para esta acción.', 'Se sale de la isla.', 'No hay cambios aquí.', 'Ese espacio está ocupado.',
   'No se puede construir sobre agua.', 'Alguna puerta o personaje quedaría aislado.', 'Nada que deshacer.'];
 const FOODS = ['Arroz', 'Sopa', 'Pan', 'Fruta', 'Pizza', 'Ensalada', 'Helado', 'Pescado', 'Pollo', 'Pasta', 'Queso', 'Torta'];
 const $ = id => document.getElementById(id);
@@ -38,7 +41,15 @@ function read(pointer) {
   const all = new Uint8Array(api.memory.buffer, pointer);
   return new TextDecoder().decode(all.subarray(0, all.indexOf(0)));
 }
-const say = text => { $('msg').textContent = text; };
+let noticeTimer;
+const say = text => {
+  if (playing && visiting()) { $('reply').textContent = text; return; }
+  $('msg').textContent = text;
+  if (typeof window !== 'undefined' && window.setTimeout) {
+    window.clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => { $('msg').textContent = ''; }, 3100);
+  }
+};
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
@@ -81,7 +92,7 @@ function refresh(advanced = false, stored = null) {
 
 // Opening a panel never starts a movement, consumes news or writes to storage.
 function renderView() {
-  draw(); panel(); list();
+  draw(); panel(); list(); planButtons();
 }
 function hud() {
   const need = [200, 600][state.level - 1];
@@ -95,6 +106,23 @@ function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11
 
 // Sprites are optional: every drawing has a plain-shapes fallback.
 const art = {};
+// Look and outfit are independent IDs. Reuse each assembled sheet in all views.
+const looks = new Map();
+function sheetOf(p) {
+  const look = +p.look, clothes = p.outfit || 0;
+  const body = art['body' + look], hair = art['hair' + look], layer = art['outfit' + clothes];
+  if (!body || !hair || !layer) return art['person' + look] || null;
+  const key = look + ':' + clothes;
+  if (!looks.has(key)) {
+    const sheet = document.createElement('canvas');
+    sheet.width = 384; sheet.height = 96;
+    const pen = sheet.getContext('2d');
+    for (const image of [body, layer, hair]) pen.drawImage(image, 0, 0);
+    looks.set(key, sheet);
+  }
+  return looks.get(key);
+}
+const shirt = p => ['#805e8e', '#a6b6e9', '#bfa690', '#d93232', '#3e6d5e'][p.outfit || 0];
 function loadArt() {
   return Promise.all(Object.entries(ART).map(([key, url]) => new Promise(done => {
     const image = new Image();
@@ -115,27 +143,25 @@ function track(advanced) {
     const dx = p.x - m.x, dy = p.y - m.y, near = Math.abs(dx) + Math.abs(dy) === 1;
     const walking = advanced && near && m.outdoors && outdoors;
     if (walking) m.facing = dx > 0 ? 'right' : dx < 0 ? 'left' : dy < 0 ? 'up' : 'down';
-    moves[i] = { x: p.x, y: p.y, fromX: walking ? m.x : p.x, fromY: walking ? m.y : p.y, outdoors, facing: m.facing };
+    // The core has confirmed entry. Face the door first, then cross the threshold.
+    const entering = advanced && m.outdoors && p.inside >= 0 && !p.away;
+    moves[i] = { entering, x: p.x, y: p.y, fromX: walking ? m.x : p.x, fromY: walking ? m.y : p.y, outdoors, facing: m.facing };
   });
 }
 function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
-  const image = art['person' + p.look];
+  const image = sheetOf(p);
   if (image) {
     const frame = walking ? Math.floor(performance.now() / 110) % 6 : 0;
     ctx.drawImage(image, (FACING[facing] * 6 + frame) * 16, walking ? 64 : 32, 16, 32, x, y - 32, 32, 64);
   } else {
-    rect(x + 11, y + 17, 10, 11, GROUPS[p.group][1]); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
-    rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, '#4a3027'); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
+    rect(x + 11, y + 17, 10, 11, shirt(p)); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
+    rect(x + 8, y + 3, 16, 15, '#e9b991'); rect(x + 8, y + 1, 16, 6, ['#4a3027','#86502c','#d9a958','#453553','#272e36'][p.look % 5]); rect(x + 12, y + 10, 2, 3, '#222'); rect(x + 18, y + 10, 2, 3, '#222');
   }
 }
 function person(x, y, p, facing = 'down', walking = false) {
   sprite(p, x, y, facing, walking);
-  const top = art['person' + p.look] ? y - 14 : y - 1;
-  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.strokeText(p.name.slice(0, 10), x + 16, top);
-  label(p.name.slice(0, 10), x + 16, top, '#17323f');
-  rect(x + 13, y + 33, 6, 3, GROUPS[p.group][1]); // group colour under the feet
-
 }
+
 const spriteOf = (id, kind) => art[kind === 2 ? 'house' + id % 3 : ['tree', 'bench', null, 'shop', 'fountain', 'cafe', 'workshop', 'fountain'][kind]];
 function building([id, kind, ox, oy]) {
   const it = itemOf(kind), x = (ox - cam.x) * T, y = (oy - cam.y) * T;
@@ -228,7 +254,7 @@ function ground(tx, ty, px, py, at = islandTile) {
   }
 }
 function portrait(c, p, x, y, size) {
-  const sheet = art['person' + p.look];
+  const sheet = sheetOf(p);
   if (sheet) {
     c.drawImage(sheet, 18 * 16, 40, 16, 16, x, y, size, size);
     return;
@@ -237,7 +263,7 @@ function portrait(c, p, x, y, size) {
     c.fillStyle=colour; c.fillRect(x+a*size/16, y+b*size/16, w*size/16, h*size/16);
   };
   pixel(2,3,12,10,'#683f31');pixel(3,5,10,8,'#edb480');
-  pixel(4,13,8,2,GROUPS[p.group][1]);pixel(2,2,11,4,GROUPS[p.group][1]);
+  pixel(4,13,8,2,shirt(p));pixel(2,2,11,4,['#4a3027','#86502c','#d9a958','#453553','#272e36'][p.look % 5]);
   pixel(5,8,1,2,'#26363b');pixel(10,8,1,2,'#26363b');
   pixel(7,11,2,1,'#a55346');
 }
@@ -249,7 +275,7 @@ function balloons() {
   const out = [];
   state.objects.forEach(([id, kind, ox, oy]) => {
     const it = itemOf(kind);
-    state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id).forEach((e, i, all) => out.push({
+    state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id && !atDoor(e.who)).forEach((e, i, all) => out.push({
       house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 14 + i * 28,
       y: Math.max(Math.max(0, -cam.y * T), (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
   });
@@ -280,17 +306,49 @@ const SPOTS = { // [x, y, what someone doing that is thinking]
   6: [[50, 126, 'Manos a la obra'], [132, 100, 'Mediré dos veces'], [320, 100, 'Quiero viajar'], [392, 220, '¿Y mi llave?'], [230, 180, '¡Tengo una idea!']],
 };
 const indoor = new Map();
+const MAT = { x: 208, y: 284, w: 64, h: 36 };
+const onMat = (x,y) =>
+  (x >= MAT.x && x < MAT.x+MAT.w && y >= MAT.y && y < MAT.y+MAT.h) ||
+  (art.mat && x >= 224 && x < 256 && y >= 256 && y < MAT.y);
+const atDoor = i => moves[i]?.entering && (pausedAt ?? performance.now()) - tickedAt < STEP * 0.78;
+function drawMat() {
+  // The supplied Doormat image is an upright 16 by 32 doorway, not a floor tile.
+  if (art.mat) ctx.drawImage(art.mat, 224, 256, 32, 64);
+  else {
+    // Woven doormat for the no-pack build.
+    for (let row = 0; row < 8; ++row) {
+      rect(210, 287 + row * 4, 60, 4, ['#754635','#ffc677','#b35a34','#df8042'][row % 4]);
+      for (const x of [206, 270]) rect(x, 287 + row * 4, 4, 2, '#f8ce82');
+    }
+  }
+  for (let n = 0; n < 3; ++n) for (const side of [-1, 1])
+    rect(238 + side * n * 4, 307 - n * 4, 4, 4, '#fff5b3');
+}
 let drawnAt = 0;
 function liveIndoors(kind, people) {
-  const now = performance.now(), dt = Math.min(0.05, (now - drawnAt) / 1000);
+  const now = pausedAt ?? performance.now(), dt = Math.min(0.05, Math.max(0, now - drawnAt) / 1000);
   drawnAt = now;
   const night = state.hour % 24 >= 22 || state.hour % 24 < 7;
   for (const { p, i } of people) {
     let a = indoor.get(i);
     if (!a || a.room !== inside) {
-      a = { room: inside, x: 224, y: 250, spot: -1, until: 0, facing: 'up' };
+      a = { room: inside, x: MAT.x + MAT.w / 2 - 16, y: MAT.y + 4, spot: -1, until: 0, facing: 'up' };
       indoor.set(i, a);
     }
+    // A departing actor is visual only, never selectable or part of a conversation.
+    if (p.inside !== inside) {
+      a.leaving = true;
+      const dx = MAT.x + MAT.w / 2 - 16 - a.x, dy = MAT.y + 2 - a.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= 1) { indoor.delete(i); continue; }
+      const step = Math.min(distance, 145 * dt);
+      a.x += dx / distance * step;
+      a.y += dy / distance * step;
+      a.moving = true;
+      a.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : 'down';
+      continue;
+    }
+    a.leaving = false;
     const taken = new Set(people.filter(o => o.i !== i).map(o => indoor.get(o.i)?.spot));
     if (a.spot < 0 || (!a.moving && now > a.until)) {
       const free = SPOTS[kind].map((_, k) => k).filter(k => !taken.has(k) && k !== a.spot);
@@ -315,7 +373,7 @@ function talk(i, people) {
   const a = indoor.get(i);
   for (const other of people) {
     const b = indoor.get(other.i);
-    if (other.i === i || a.moving || b.moving || Math.hypot(a.x - b.x, a.y - b.y) > 100) continue;
+    if (other.i === i || b.leaving || a.moving || b.moving || Math.hypot(a.x - b.x, a.y - b.y) > 100) continue;
     const pair = state.pairs.find(x => (x.a === i && x.b === other.i) || (x.b === i && x.a === other.i));
     a.facing = Math.abs(b.x - a.x) > 30 ? (b.x > a.x ? 'right' : 'left') : 'down';
     if (pair?.fight) return 'Hmph…';
@@ -337,12 +395,15 @@ function speech(text, x, y) {
   const lines = [''];
   for (const word of text.split(' ')) {
     const last = lines[lines.length - 1];
-    if (last && (last + ' ' + word).length > 15) lines.push(word);
+    if (last && (last + ' ' + word).length > 23) lines.push(word);
     else lines[lines.length - 1] = last ? last + ' ' + word : word;
   }
-  ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center'; ctx.lineWidth = 4;
+  ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
+  const width = Math.max(...lines.map(line => ctx.measureText(line)?.width || line.length * 6)) / 2 + 4;
+  x = Math.max(width, Math.min(480 - width, x));
+  y = Math.max(14 + (lines.length - 1) * 12, y);
   lines.forEach((line, n) => {
-    const ly = y - (lines.length - 1 - n) * 14;
+    const ly = y - (lines.length - 1 - n) * 12;
     ctx.strokeStyle = '#17323f'; ctx.strokeText(line, x, ly);
     ctx.fillStyle = '#ffe9a8'; ctx.fillText(line, x, ly);
   });
@@ -353,18 +414,26 @@ function drawRoom(house) {
   ctx.setTransform(2, 0, 0, 2, 0, 0);
   if (room) ctx.drawImage(room, 0, 0, 480, 320);
   else {
-    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da'); rect(208, 288, 64, 32, '#6b4128');
+    rect(0, 0, 480, 320, '#e9d3a7'); rect(0, 0, 480, 64, '#c9e3da');
     label(it[0] + ' por dentro', 240, 36, '#17323f');
   }
-  const people = state.people.map((p, i) => ({ p, i })).filter(e => e.p.inside === inside);
+  drawMat();
+  const people = state.people.map((p, i) => ({ p, i }))
+    .filter(e => e.p.inside === inside || indoor.get(e.i)?.room === inside);
   liveIndoors(kind, people);
-  people.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
+  const visible = people.filter(({i}) => indoor.has(i));
+  visible.sort((a, b) => indoor.get(a.i).y - indoor.get(b.i).y).forEach(({ p, i }) => {
     const a = indoor.get(i), x = Math.round(a.x), y = Math.round(a.y);
-    a.line = indoorThought(p, i, kind, people);
+    if (a.leaving) {
+      a.line = '';
+      sprite(p, x, y, a.facing, true);
+      return;
+    }
+    a.line = indoorThought(p, i, kind, visible);
     paintPerson(i, x, y, a.facing, a.moving);
   });
   // Drawn after everyone, so nobody stands on top of the words.
-  people.forEach(({ i }) => { const a = indoor.get(i); if (a.line) speech(a.line, Math.round(a.x) + 16, Math.round(a.y) - 28); });
+  visible.forEach(({ i }) => { const a = indoor.get(i); if (a.line) speech(a.line, Math.round(a.x) + 16, Math.round(a.y) - 28); });
 }
 // Use the frame that was actually painted, including z-order. Coordinates are
 // already in camera space; point() and the room/map scale are applied once.
@@ -372,7 +441,7 @@ const visiblePeople = [];
 function paintPerson(i, x, y, facing, walking) {
   const p = state.people[i];
   person(x, y, p, facing, walking);
-  visiblePeople.push({ i, x, top: y - (art['person' + p.look] ? T : 0), bottom: y + T });
+  visiblePeople.push({ i, x, top: y - (sheetOf(p) ? T : 0), bottom: y + T });
 }
 function personAt(x, y) {
   for (let n = visiblePeople.length - 1; n >= 0; --n) {
@@ -389,20 +458,28 @@ function draw() {
   rect(0, 0, WIDTH, HEIGHT, '#17323f');
   const house = state.objects.find(o => o[0] === inside);
   if (!house && inside >= 0) leaveRoom();
+  $('exitRoom').hidden = !house;
   if (house) return drawRoom(house);
+  if (indoor.size) indoor.clear();
   clampCam();
   ctx.setTransform(zoom, 0, 0, zoom, 0, 0);
   for (let ty = Math.floor(cam.y); ty < cam.y + viewH(); ty++)
     for (let tx = Math.floor(cam.x); tx < cam.x + viewW(); tx++)
       ground(tx, ty, (tx - cam.x) * T, (ty - cam.y) * T);
-  const t = Math.max(0, Math.min(1, (performance.now() - tickedAt) / STEP));
+  const t = Math.max(0, Math.min(1, ((pausedAt ?? performance.now()) - tickedAt) / STEP));
   state.objects.map(o => ({ y: o[3] + itemOf(o[1])[5], paint: () => building(o) }))
-    .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => e.p.inside < 0 && !e.p.away).map(({ p, i, m }) => {
+    .concat(state.people.map((p, i) => ({ p, i, m: moves[i] })).filter(e => !e.p.away && (e.p.inside < 0 || atDoor(e.i))).map(({ p, i, m }) => {
+      if (atDoor(i)) {
+        const x = (p.x - cam.x) * T;
+        const y = (p.y - cam.y) * T - Math.round(22 * Math.max(0, t - 0.23) / 0.55);
+        return { y: p.y + 1, paint: () => sprite(p, x, y, 'up', t > 0.23) };
+      }
       const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
       return { y: y + 1.01, paint: () => paintPerson(i, (x - cam.x) * T, (y - cam.y) * T, m.facing, t < 1 && (m.fromX !== p.x || m.fromY !== p.y)) };
     }))
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
-  balloons().forEach(b => bubble(b.x, b.y, b.p));
+  if (mode === 'mirar') balloons().forEach(b => bubble(b.x, b.y, b.p));
+  if (origin || plan) drawPlan();
 }
 
 function button(parent, text, action, on, off, viewOnly = false) {
@@ -416,8 +493,9 @@ function button(parent, text, action, on, off, viewOnly = false) {
   parent.append(b);
 }
 function leaveRoom() {
+  indoor.clear();
   inside = selected = -1;
-  foodOpen = false;
+  page = '';
 }
 
 function goTo(i) {
@@ -430,8 +508,9 @@ function goTo(i) {
 // The corner has one place: the three buttons, or the tray that replaces them.
 let toolsOpen = false, tray = null, category = null, listShown = '';
 function show(open, what = null, group = null) {
+  mapControl = false;
+  resetPlan(); mode = 'mirar';
   toolsOpen = open; tray = what; category = group;
-  if (what !== 'edit') mode = 'mirar';
   $('tools').hidden = !open || !!what;
   $('menu').setAttribute('aria-label', open ? 'Volver' : 'Menú de la isla');
   $('menu').setAttribute('aria-expanded', String(open));
@@ -439,6 +518,7 @@ function show(open, what = null, group = null) {
 }
 // One step back: materials, categories, the three buttons, closed.
 function back() {
+  if (plan || origin) { resetPlan(); draw(); return; }
   if (category !== null) show(true, 'edit');
   else if (tray) show(true);
   else show(false);
@@ -502,7 +582,7 @@ function symbol(text) {
   return s;
 }
 function list() {
-  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.group])]);
+  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.group,p.outfit])]);
   if (key === listShown) return;
   listShown = key;
   const who = $('who'), row = $('list');
@@ -527,10 +607,11 @@ function list() {
       const first = unlocked.find(e => has(e.it));
       if (first) entry(name, thumbnail(first.it), () => { show(true, 'edit', n); }, false, name);
     });
-    entry('Borrar', symbol('✖'), () => { mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
-    entry('Deshacer', symbol('↩'), () => { say(ERRORS[api.isla_undo()] || 'Deshecho.'); refresh(); save(); }, false, 'Deshacer');
+    entry('Mover', symbol('✥'), () => { resetPlan(); mode = mode === 'mover' ? 'mirar' : 'mover'; list(); if (mode === 'mover') say('Elige qué quieres mover.'); }, mode === 'mover', 'Mover');
+    entry('Borrar', symbol('✖'), () => { resetPlan(); mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
+    entry('Deshacer', symbol('↩'), undoEdit, false, 'Deshacer');
   } else unlocked.filter(e => CATEGORIES[category][1](e.it)).forEach(({ it, i }) =>
-    entry(it[0], thumbnail(it), () => { mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i, it[0]));
+    entry(it[0], thumbnail(it), () => { resetPlan(); mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i, it[0]));
 }
 // An empty silhouette with a pencil: "change who they are".
 function editIcon() {
@@ -563,10 +644,10 @@ function openEditor(id) {
   renderView();
 }
 function preview() {
-  const c = $('preview').getContext('2d'), image = art['person' + editing.look];
+  const c = $('preview').getContext('2d'), image = sheetOf({ ...state.people[editing.id], look: editing.look });
   c.clearRect(0, 0, 16, 32);
   if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
-  else portrait(c, { ...state.people[editing.id], look: editing.look }, 0, 12, 16);
+  else tinyPreview(c, { ...state.people[editing.id], look: editing.look });
 }
 function closeEditor() { editing = null; $('editor').hidden = true; renderView(); }
 for (const [id, step] of [['lookPrev', 19], ['lookNext', 1]])
@@ -584,6 +665,9 @@ $('store').onclick = () => {
   if (save()) { say('Partida guardada.'); show(false); }
   else say('No se pudo guardar. Revisa el espacio del navegador y vuelve a intentar.');
 };
+$('exitRoom').onclick = () => { leaveRoom(); show(false); renderView(); };
+$('hud').onclick = () => { show(false); $('journal').hidden = false; };
+$('closeBook').onclick = () => { $('journal').hidden = true; };
 $('pencil').onclick = () => { leaveRoom(); show(true, 'edit'); renderView(); };
 function thought(p) {
   // In the room on screen, the card says what is written over their head.
@@ -604,7 +688,43 @@ function thought(p) {
   }
   return 'Me apetece dar una vuelta por la isla.';
 }
-let shown = '', cardFor = -1, foodOpen = false;
+let shown = '', cardFor = -1, page = '', pausedAt = null;
+const WARDROBE = ['Inicial', 'Cielo', 'Arena', 'Coral', 'Bosque'];
+const GIFTS = [...WARDROBE.slice(1), 'Maceta', 'Recuerdo'];
+const visiting = () => !!state?.people[selected] && mode === 'mirar' && tray !== 'edit' && !editing;
+
+function switchPage(next = '') {
+  page = next;
+  $('reply').textContent = '';
+  $('choices').scrollLeft = 0;
+}
+function closeVisit() {
+  selected = -1; switchPage(); renderView();
+}
+
+// Display time only: no world tick and no movement of the real actor.
+function drawVisitor() {
+  const p = state.people[selected];
+  if (!p) return;
+  const c = $('fullBody').getContext('2d');
+  const sheet = sheetOf(p);
+  const frame = Math.floor(performance.now() / 280) % 12;
+  const lift = frame === 3 || frame === 4 || frame === 9 ? -2 : 0;
+  c.imageSmoothingEnabled = false;
+  c.clearRect(0, 0, 160, 208);
+  c.fillStyle = '#598866';
+  for (const [x, y, w] of [[36,185,88],[26,188,108],[30,193,100],[44,197,72]])
+    c.fillRect(x,y,w,4);
+  if (sheet) {
+    // Exactly six screen pixels for each source pixel at 480 x 320.
+    c.drawImage(sheet, 18 * 16, 32, 16, 32, 32, lift, 96, 192);
+  } else {
+    const previous = ctx;
+    ctx = c;
+    try { ctx.save(); ctx.translate(0, lift); ctx.scale(4,4); sprite(p,4,16,'down',false); ctx.restore(); }
+    finally { ctx = previous; }
+  }
+}
 const level = (value, words) => words[value < 35 ? 0 : value < 65 ? 1 : 2];
 const needsYou = () => {
   const pair = state.pairs.find(x => x.fight || x.confess >= 0 || x.breakup);
@@ -614,34 +734,71 @@ const needsYou = () => {
 // Rebuilt only when what it shows changes, so taps are not lost.
 function panel() {
   const p = state.people[selected];
-  const open = !!p && mode === 'mirar' && tray !== 'edit' && !editing;
-  if (cardFor !== selected) {
-    cardFor = selected; foodOpen = false;
-    // Keep the card away from its owner: below when they stand in the upper half.
-    const body = visiblePeople.find(b => b.i === selected);
-    $('card').className = body && body.top * (inside >= 0 ? 2 : zoom) < HEIGHT * 0.42 ? 'low' : '';
+  const open = visiting();
+  if (open && pausedAt === null) pausedAt = performance.now();
+  if (!open && pausedAt !== null) {
+    const elapsed = performance.now() - pausedAt;
+    tickedAt += elapsed; drawnAt += elapsed;
+    pausedAt = null;
   }
+  if (cardFor !== selected) { cardFor = selected; switchPage(); }
   const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
-  const key = JSON.stringify([open, selected, urgent, foodOpen, p && thought(p), p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.away > 0])]);
+  const key = JSON.stringify([open, selected, urgent, page, state.pantry, state.gifts, p && [p.outfit,p.wardrobe], p && thought(p), p && [p.worried, p.away, p.hunger >> 3, p.happiness >> 3], state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.away > 0])]);
   if (key === shown) return;
   shown = key;
   $('card').hidden = !open;
+  $('game').className = open ? 'inVisit' : '';
+  $('cardClose').setAttribute('aria-label', page ? 'Volver al vecino' : 'Volver a la isla');
   $('alert').hidden = urgent < 0;
   if (urgent >= 0) $('alert').textContent = `! ${state.people[urgent].name} te necesita`;
   $('choices').textContent = '';
   if (!open) return;
-  drawFace($('cardFace'), p);
+  drawVisitor();
   $('cardName').textContent = `${p.name} · ${GROUPS[p.group][0]}`;
   $('thought').textContent = p.away ? 'Está de viaje. Volverá en unas horas.' : '«' + thought(p) + '»';
   const bonds = state.pairs.filter(x => (x.a === selected || x.b === selected) && x.bond !== 0 && x.bond !== 2)
     .map(x => `${state.people[x.a === selected ? x.b : x.a].name}: ${BONDS[x.bond]}${x.fight ? ' (peleados)' : ''}`);
   $('info').textContent = [`Hambre: ${level(p.hunger, ['poca', 'algo', 'mucha'])}`,
     `Ánimo: ${level(p.happiness, ['bajo', 'bien', 'alegre'])}`, ...bonds].join(' · ');
-  const act = (text, action, viewOnly) => button($('choices'), text, action, false, false, viewOnly);
+  const act = (text, action, viewOnly) => button($('social'), text, action, false, false, viewOnly);
+  const row = $('choices');
+  $('social').textContent = '';
+  const option = (name, action, on = false, disabled = false) =>
+    button(row, name, action, on, disabled, true);
+  const respond = text => { $('reply').textContent = text; };
+  const use = (ok, message, failure) => {
+    if (!ok) return respond(failure);
+    refresh(); save(); respond(message);
+  };
   if (p.away) return;
-  if (foodOpen) {
-    act('‹', () => { foodOpen = false; }, true);
-    FOODS.concat(state.recipes).forEach((food, i) => act(food, () => say(api.isla_feed(selected, i) ? `${p.name} comió ${food.toLowerCase()}.` : 'Ya comió suficiente hoy.')));
+  if (!page) {
+    for (const name of ['Comida', 'Vestimenta', 'Regalar'])
+      option(name, () => switchPage(name));
+  } else {
+    option('‹ Volver', () => switchPage());
+    if (page === 'Comida') {
+      FOODS.concat(state.recipes).forEach((name, id) => {
+        const qty = state.pantry[id];
+        if (qty > 0) option(name + ' ×' + qty, () =>
+          use(api.isla_feed(selected, id), p.name + ' comió ' + name + '.', 'Ya comió suficiente hoy.'));
+      });
+    } else if (page === 'Vestimenta') {
+      WARDROBE.forEach((name, id) => {
+        if (p.wardrobe & (1 << id)) option(name, () =>
+          use(api.isla_wear(selected, id), 'Ahora lleva ' + name + '.', 'No disponible.'),
+          p.outfit === id, p.outfit === id);
+      });
+    } else if (page === 'Regalar') {
+      GIFTS.forEach((name, id) => {
+        const wearable = id < WARDROBE.length - 1, qty = state.gifts[id];
+        if (!qty || (wearable && (p.wardrobe & (1 << (id + 1))))) return;
+        const effect = wearable ? 'Ropa: ' : '';
+        option(effect + name + ' ×' + qty, () =>
+          use(api.isla_give(selected, id), wearable ? name + ' ya está en Vestimenta.' : '¡Le alegraste el día!',
+              'No necesita este regalo ahora.'));
+      });
+    }
+    if (row.children.length === 1) respond('No hay más artículos disponibles hoy.');
     return;
   }
   if (p.worried) act('Escuchar', () => api.isla_worry(selected));
@@ -658,33 +815,107 @@ function panel() {
       act('Dejar que terminen', () => api.isla_breakup(x.a, x.b, 0));
     }
   });
-  act('Comer', () => { foodOpen = true; }, true);
   act('Viajar', () => say(api.isla_travel(selected) ? `${p.name} se fue de viaje.` : 'Ya viajó hoy.'));
 }
-$('cardClose').onclick = () => { selected = -1; renderView(); };
+$('cardClose').onclick = () => {
+  if (page) { switchPage(); renderView(); } else closeVisit();
+};
 $('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); } };
 
+// A preview is UI state. Only confirming an accepted transaction saves the game.
+let origin = null, plan = null;
+function planButtons() {
+  $('plan').hidden = !plan && !origin;
+  $('confirmPlan').hidden = !plan;
+  $('confirmPlan').disabled = !!plan?.error;
+  $('confirmPlan').textContent = mode === 'mover' ? 'Mover' : mode === 'borrar' ? 'Borrar' : 'Colocar';
+}
+function resetPlan() { plan = origin = null; planButtons(); }
+$('cancelPlan').onclick = () => { resetPlan(); draw(); };
+function undoEdit() {
+  resetPlan();
+  const result = api.isla_undo();
+  if (result) return say(ERRORS[result]);
+  refresh(); save(); say('Deshecho.');
+}
+function objectAt(x, y) {
+  return state.objects.find(([,kind,ox,oy]) => {
+    const it = itemOf(kind);
+    return x >= ox && x < ox + it[4] && y >= oy && y < oy + it[5];
+  });
+}
+function propose(x,y) {
+  const found = objectAt(x,y);
+  if (mode === 'mover' && !origin) {
+    if (!found || found[1] === 7) return say('Elige un objeto o edificio que puedas mover.');
+    origin = found;
+    planButtons(); draw(); return say('Elige el nuevo sitio.');
+  }
+  const it = origin ? itemOf(origin[1]) : ITEMS[item];
+  // Operation order matches Game::Edit (paint, place, erase, relocate).
+  const op = origin ? 3 : mode === 'borrar' ? 2 : it[2] === null ? 1 : 0;
+  const footprint = op === 2 ? (found ? itemOf(found[1]) : null) : op ? it : null;
+  const w = footprint?.[4] ?? 1, h = footprint?.[5] ?? 1;
+  const left = op === 2 ? found?.[2] ?? x : x - ((w-1) >> 1);
+  const top = op === 2 ? found?.[3] ?? y : y - h + 1;
+  const value = op === 0 ? it[2] : it[3] ?? 0;
+  const args = [op,left,top,value,origin?.[2] ?? 0,origin?.[3] ?? 0];
+  plan = {args,w,h,door:footprint?.[7] ?? -1,error:api.isla_preview(...args)};
+  if (plan.error) say(ERRORS[plan.error] || 'No hay cambios aquí.');
+  else $('msg').textContent = '';
+  planButtons(); draw();
+}
+function drawPlan() {
+  const mark = (x,y,w,h,colour) => {
+    const l = (x-cam.x)*T, t = (y-cam.y)*T;
+    for (const dx of [0, w*T-9]) for (const dy of [0, h*T-9]) {
+      rect(l+dx,t+dy,9,3,colour); rect(l+dx,t+dy+6,9,3,colour);
+      rect(l+dx+(dx ? 6 : 0),t+dy,3,9,colour);
+    }
+  };
+  if (origin) {
+    const it = itemOf(origin[1]);
+    mark(origin[2],origin[3],it[4],it[5],'#ffe88c');
+  }
+  if (!plan) return;
+  const {args:[op,x,y,value],w,h,door,error} = plan;
+  const l = (x-cam.x)*T, t = (y-cam.y)*T, colour = error || op === 2 ? '#ff574a' : '#e2ff80';
+  ctx.save();
+  ctx.globalAlpha = 0.63;
+  if (op === 0) ground(x,y,l,t,() => value);
+  else if (op !== 2) building([origin?.[0] ?? 0,value,x,y]);
+  ctx.globalAlpha = 0.23;
+  rect(l,t,w*T,h*T,colour);
+  ctx.restore();
+  mark(x,y,w,h,colour);
+  if (door >= 0 && op !== 2) label('▲',l+door*T+16,t+h*T+13,'#fffbd6');
+  if (error || op === 2) label('✖',l+w*T/2,t+h*T/2+4,colour);
+}
+$('confirmPlan').onclick = () => {
+  if (!plan || plan.error) return;
+  const [op,x,y,value,sx,sy] = plan.args;
+  // Recheck in the core: a walker may have moved since the preview.
+  const result = [() => api.isla_paint(x,y,value), () => api.isla_place(x,y,value),
+    () => api.isla_erase(x,y), () => api.isla_move(sx,sy,x,y)][op]();
+  if (result) { plan.error = result; planButtons(); draw(); return say(ERRORS[result] || 'Sin cambios.'); }
+  resetPlan(); refresh(); save();
+};
 function tap(tx, ty, px, py) {
   if (inside >= 0) {
     const who = personAt(px, py);
-    if (who >= 0) selected = who;
-    else if (ty >= 8 && tx >= 6 && tx <= 8) leaveRoom();
+    if (onMat(px, py)) leaveRoom();
+    else if (who >= 0) selected = who;
     return renderView();
   }
-  const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y), it = ITEMS[item];
+  const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y);
   const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
   if (hit) { selected = hit.who; inside = hit.house; return renderView(); }
   if (x < 0 || y < 0 || x >= state.w || y >= state.h) return;
-  if (mode === 'construir') say(ERRORS[it[2] === null ? api.isla_place(x - ((it[4] - 1) >> 1), y - it[5] + 1, it[3]) : api.isla_paint(x, y, it[2])]);
-  else if (mode === 'borrar') say(ERRORS[api.isla_erase(x, y)]);
-  else {
-    const who = personAt(px, py);
-    const house = state.objects.find(o => { const i = itemOf(o[1]); return i[6] && x >= o[2] && x < o[2] + i[4] && y >= o[3] && y < o[3] + i[5]; });
-    selected = who;
-    if (who < 0 && house) inside = house[0];
-    return renderView();
-  }
-  refresh(); save();
+  if (mode !== 'mirar') return propose(x,y);
+  const house = objectAt(x,y);
+  selected = personAt(px,py);
+  if (selected < 0 && house && itemOf(house[1])[7] >= 0) inside = house[0];
+  renderView();
 }
 const point = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * WIDTH / r.width, y: (e.clientY - r.top) * HEIGHT / r.height }; };
 const fingers = new Map();
@@ -692,10 +923,11 @@ let pinch = 0;
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
 canvas.onpointerdown = e => {
   // A tap outside only closes the menu, unless a material or the eraser is in hand.
-  if (toolsOpen && mode === 'mirar') { show(false); return; }
+  if (toolsOpen && mode === 'mirar') { lastGround = null; show(false); return; }
+  pointCursor(false);
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, point(e));
-  if (fingers.size >= 2) { if (fingers.size === 2) pinch = spread(); drag = null; }
+  if (fingers.size >= 2) { lastGround = null; if (fingers.size === 2) pinch = spread(); drag = null; }
   else drag = { id: e.pointerId, ...point(e), cx: cam.x, cy: cam.y, moved: false };
 };
 canvas.onpointermove = e => {
@@ -708,6 +940,7 @@ canvas.onpointermove = e => {
   if (!drag || drag.id !== e.pointerId) return;
   const p = point(e);
   if (Math.hypot(p.x - drag.x, p.y - drag.y) > 24) drag.moved = true;
+  if (drag.moved) lastGround = null;
   if (drag.moved && inside < 0) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
 };
 canvas.onpointerup = e => {
@@ -716,14 +949,230 @@ canvas.onpointerup = e => {
     const p = point(e), scale = inside >= 0 ? 2 : zoom, x = p.x / scale, y = p.y / scale;
     if (p.x >= 0 && p.x < WIDTH && p.y >= 0 && p.y < HEIGHT &&
         Math.hypot(p.x - drag.x, p.y - drag.y) <= 24)
-      tap(Math.floor(x / T), Math.floor(y / T), x, y);
+      worldTouch(p,x,y);
   }
   drag = null;
 };
 canvas.onpointercancel = canvas.onlostpointercapture = e => { fingers.delete(e.pointerId); drag = null; };
+// One route for the browser's standard pad and the desktop test keys.
+const cursor = { x: WIDTH/2, y: HEIGHT/2 };
+let lastGround = null, keyboard = null, mapControl = false;
+const directions = { Left:[-1,0], Right:[1,0], Up:[0,-1], Down:[0,1] };
+function pointCursor(on) {
+  const el = $('pointer');
+  el.hidden = !on;
+  if (!on) return;
+  el.style.left = (cursor.x * 100 / WIDTH) + '%';
+  el.style.top = (cursor.y * 100 / HEIGHT) + '%';
+}
+function moveCursor(dx,dy) {
+  const size = inside < 0 ? zoom*T : T;
+  function shift(axis, delta, limit) {
+    if (!delta) return;
+    const p = cursor[axis] + size*delta;
+    const low = size/2, high = limit - size/2;
+    cursor[axis] = Math.max(low,Math.min(p, high));
+    if (inside < 0) cam[axis] += (p - cursor[axis]) / size;
+  }
+  shift('x',dx,WIDTH); shift('y',dy,HEIGHT);
+  draw(); pointCursor(true);
+  if (plan) hitCursor();
+}
+function hitCursor() {
+  const scale = inside < 0 ? zoom : 2;
+  const x = cursor.x/scale, y = cursor.y/scale;
+  tap(Math.floor(x/T),Math.floor(y/T),x,y);
+}
+function worldTouch(p,x,y) {
+  const now = performance.now(), last = lastGround;
+  lastGround = null;
+  const free = () => mode === 'mirar' && inside < 0 && !visiting() && !toolsOpen && !editing;
+  const tx = Math.floor(x/T+cam.x), ty = Math.floor(y/T+cam.y);
+  const vacant = free() && tx>=0 && ty>=0 && tx<state.w && ty<state.h &&
+    !objectAt(tx,ty) && personAt(x,y) < 0 && islandTile(tx,ty) !== 2;
+  if (vacant && last && now - last.time <= 320 && Math.hypot(p.x-last.x,p.y-last.y)<30) {
+    return setZoom(zoom >= 3 ? -3 : 1,p);
+  }
+  tap(Math.floor(x/T),Math.floor(y/T),x,y);
+  if (vacant && free()) lastGround = {...p,time:now};
+}
+function openKeys(input) {
+  keyboard = {input, draft: input.value, caps: !input.value};
+  $('keys').hidden = false;
+  renderKeys();
+}
+function renderKeys(index=0) {
+  $('typing').textContent = keyboard.draft + '▏';
+  const box = $('letters');
+  box.textContent = '';
+  const letters = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZÁÉÍÓÚÜ0123456789.-';
+  const chars = Array.from(keyboard.caps ? letters : letters.toLowerCase());
+  for (const ch of chars.concat(['⇧','Espacio','⌫','Salir','Listo'])) {
+    const b = document.createElement('button');
+    b.textContent = ch;
+    b.onclick = () => {
+      const k = keyboard;
+      if (ch === 'Listo' || ch === 'Salir') {
+        if (ch === 'Listo') k.input.value = k.draft;
+        keyboard = null; $('keys').hidden = true; return;
+      }
+      if (ch === '⇧') k.caps = !k.caps;
+      else if (ch === '⌫') k.draft = k.draft.slice(0,-1);
+      else if (k.draft.length < k.input.maxLength) {
+        k.draft += ch === 'Espacio' ? ' ' : ch; k.caps = false;
+      }
+      renderKeys(chars.indexOf(ch) >= 0 ? chars.indexOf(ch) : Array.from(box.children).indexOf(b));
+    };
+    box.append(b);
+  }
+  focusControl(box.children[index]);
+}
+const screenOpen = id => $(id).hidden === false;
+function zone() {
+  if (keyboard) return '#letters';
+  if (!state) return '#create';
+  if (editing) return '#editor';
+  if (screenOpen('journal')) return '#journal';
+  if (visiting()) return '#choices,#social,#cardClose';
+  if (plan || origin || (mapControl && mode !== 'mirar')) return '';
+  if (toolsOpen) return tray ? '#list' : '#tools,#hud,#alert';
+  return '';
+}
+function focusControl(el) {
+  if (!el) return;
+  pointCursor(false);
+  el.focus({preventScroll:true});
+  el.scrollIntoView?.({block:'nearest',inline:'nearest'});
+}
+function focusables(scope) {
+  if (!scope || !document.querySelectorAll) return [];
+  const controls = [];
+  for (const selector of scope.split(',')) {
+    const root = document.querySelector(selector);
+    if (!root) continue;
+    for (const e of root.matches('button') ? [root] : root.querySelectorAll('button,input,select,textarea')) {
+      if (!e.disabled && e.getClientRects().length) controls.push(e);
+    }
+  }
+  return controls;
+}
+function menuInput(key,scope) {
+  const controls = focusables(scope);
+  if (!controls.length) return;
+  const i = controls.indexOf(document.activeElement), b = controls[Math.max(0,i)];
+  if (key === 'OK') {
+    if (b.type === 'text') return openKeys(b);
+    if (b.tagName === 'TEXTAREA') { b.focus(); return; }
+    if (b.tagName === 'SELECT' || b.type === 'range') key = 'Right';
+    else {
+      b.click();
+      const next = focusables(zone());
+      if (!next.includes(document.activeElement)) focusControl(next[0]);
+      return;
+    }
+  }
+  const [dx,dy] = directions[key] || [0,0];
+  if (i >= 0 && dx && b.tagName === 'SELECT') {
+    b.selectedIndex = (b.selectedIndex + dx + b.options.length) % b.options.length;
+    return;
+  }
+  if (i >= 0 && dx && b.type === 'range') {
+    if (dx>0) b.stepUp(); else b.stepDown();
+    return;
+  }
+  const step = dx || dy*(keyboard ? 10 : 1);
+  focusControl(controls[i<0 ? 0 : (i+step+controls.length)%controls.length]);
+}
+function command(key) {
+  const scope = zone();
+  if (keyboard) {
+    if (key === 'Back' || key === 'Menu') { keyboard = null; $('keys').hidden = true; return; }
+    return menuInput(key,scope);
+  }
+  if (directions[key] || key === 'OK') {
+    if (scope) return menuInput(key,scope);
+    if (directions[key]) return moveCursor(...directions[key]);
+    pointCursor(true);
+    if (plan) return $('confirmPlan').onclick();
+    hitCursor();
+    if (zone()) focusControl(focusables(zone())[0]);
+    return;
+  }
+  if (!state) {
+    if (key === 'Prev' || key === 'Next') $(key === 'Prev' ? 'cardPrev' : 'cardNext').onclick();
+    return;
+  }
+  if (editing || visiting() || screenOpen('journal')) {
+    if (visiting() && (key === 'Prev' || key === 'Next')) {
+      const n = state.people.length;
+      goTo((selected+(key === 'Next' ? 1 : -1)+n)%n);
+      return renderView();
+    }
+    if (editing && (key === 'Menu' || key === 'Back')) return closeEditor();
+    return shortcut(key);
+  }
+  if (key === 'People' && tray === 'edit' && mode !== 'mirar') {
+    if (origin || plan) return;
+    mapControl = !mapControl; pointCursor(mapControl);
+  } else if (key === 'People') { show(true,'people'); }
+  else if (key === 'Edit') {
+    if (tray === 'edit') return undoEdit();
+    $('pencil').onclick();
+  } else if (key === 'Prev' || key === 'Next') {
+    if (toolsOpen) return menuInput(key === 'Prev' ? 'Left' : 'Right',scope);
+    const n = state.people.length;
+    if (n) { goTo(key === 'Next' ? 0 : n-1); renderView(); }
+  } else if (key === 'Home') {
+    const p = state.people[0];
+    if (!p) return;
+    leaveRoom(); show(false); cam={x:p.x-viewW()/2,y:p.y-viewH()/2}; renderView();
+  } else {
+    if (scope && (key === 'Near' || key === 'Far')) return;
+    if (key === 'Menu' || key === 'Back') mapControl = false;
+    shortcut(key);
+  }
+  if (zone()) focusControl(focusables(zone())[0]);
+}
+const padActions = ['OK','Back','People','Edit','Prev','Next','Far','Near','Home','Menu',null,null,'Up','Down','Left','Right'];
+let padId = '', previous = [], held = '', repeatAt = 0;
+function gamepad() {
+  if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+  const pad = !document.hidden && Array.from(navigator.getGamepads()).find(p => p && p.mapping === 'standard');
+  if (!pad) { padId = held = ''; previous = []; return; }
+  const down = pad.buttons.map(b => b.pressed || b.value > .65);
+  const [x=0,y=0] = pad.axes || [];
+  if (!down.slice(12,16).some(Boolean) && Math.max(Math.abs(x),Math.abs(y)) > .62) {
+    down[Math.abs(x)>Math.abs(y) ? x<0 ? 14 : 15 : y<0 ? 12 : 13] = true;
+  }
+  const id = pad.index + '/' + pad.id, now = performance.now();
+  if (id !== padId) held = '';
+  else {
+    const n = padActions.findIndex((k,i) => k && down[i] && !previous[i]);
+    if (n>=0) {
+      const key = padActions[n];
+      held = directions[key] ? key : ''; repeatAt = now+350; command(key);
+    } else if (held && down[padActions.indexOf(held)] && now >= repeatAt) {
+      repeatAt = now+130; command(held);
+    } else if (held && !down[padActions.indexOf(held)]) held = '';
+  }
+  previous = down; padId = id;
+}
 function shortcut(key) {
-  if (key === 'Menu') { show(!toolsOpen); return renderView(); }
+  if (visiting()) {
+    if (key === 'Back' || key === 'Menu') $('cardClose').onclick();
+    return;
+  }
+  if ($('journal').hidden === false) {
+    if (key === 'Back' || key === 'Menu') $('closeBook').onclick();
+    return;
+  }
+  if (key === 'Menu') {
+    if (plan || origin) return $('cancelPlan').onclick();
+    show(!toolsOpen); return renderView();
+  }
   if (key === 'Back') {
+    pointCursor(false);
+    if (plan || origin) return $('cancelPlan').onclick();
     if (editing) closeEditor();
     else if (toolsOpen) back();
     else if (inside >= 0) leaveRoom();
@@ -731,40 +1180,29 @@ function shortcut(key) {
     return renderView();
   }
   if (key === 'Near' || key === 'Far') {
-    if (tray !== 'people') setZoom(key === 'Near' ? 1 : -1);
+    if (tray !== 'people') setZoom(key === 'Near' ? 1 : -1, !$('pointer').hidden ? cursor : undefined);
   }
-}
-let padId = '', previous = [];
-function gamepad() {
-  if (document.hidden || !navigator.getGamepads) return;
-  const pad = Array.from(navigator.getGamepads()).find(p => p && p.mapping === 'standard');
-  if (!pad) { padId = ''; previous = []; return; }
-  const next = pad.buttons.map(b => b.pressed || b.value > 0.65);
-  const id = pad.index + '/' + pad.id;
-  if (id === padId) {
-    for (const [n, key] of [[9,'Menu'],[1,'Back'],[6,'Far'],[7,'Near']]) {
-      if (next[n] && !previous[n]) { shortcut(key); break; }
-    }
-  }
-  previous = next; padId = id;
 }
 if (typeof window !== 'undefined') {
   // F5 can arrive between two autosaves, right after moving the camera.
   window.addEventListener('pagehide', () => { if (playing) save(); });
   window.addEventListener('keydown', e => {
-    if (!state || e.repeat || e.target.closest('input,select,textarea,[contenteditable]')) return;
-    if (e.key === 'Escape') shortcut('Back');
-    if (e.key.toLowerCase() === 'm') shortcut('Menu');
+    if (!state && $('create').hidden) return;
+    if (e.target.closest('input:not([type=range]):not([type=checkbox]),textarea,[contenteditable]') && !keyboard) {
+      if (e.key === 'Escape') e.target.blur?.();
+      else return;
+    }
+    const key = ({ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',
+      Enter:'OK',Escape:'Back',m:'Menu',x:'People',y:'Edit',q:'Prev',e:'Next',
+      '+':'Near','=':'Near','-':'Far'})[e.key] || (e.key.toLowerCase()==='m' ? 'Menu' : '');
+    if (!key || (!state && (key === 'Near' || key === 'Far'))) return;
+    e.preventDefault?.();
+    if (!e.repeat || directions[key]) command(key);
   });
 }
 canvas.onwheel = e => {
   e.preventDefault();
-  if (e.deltaY) setZoom(e.deltaY < 0 ? 1 : -1, point(e));
-};
-canvas.onkeydown = e => {
-  if (e.key === '+' || e.key === '=' || e.key === '-') {
-    e.preventDefault(); setZoom(e.key === '-' ? -1 : 1);
-  }
+  if (e.deltaY && !zone()) setZoom(e.deltaY < 0 ? 1 : -1, point(e));
 };
 
 FOODS.forEach((food, i) => { for (const id of ['first', 'second']) $(id).add(new Option(food, i)); });
@@ -802,11 +1240,18 @@ function importCode() {
   });
   say('Personajes cargados.');
 }
+function tinyPreview(pen, p) {
+  const previous = ctx;
+  ctx = pen;
+  try {
+    pen.save(); pen.scale(0.5, 0.5); sprite(p, 0, 32, 'down', false); pen.restore();
+  } finally { ctx = previous; }
+}
 function face(i) {
-  const c = $('face' + i).getContext('2d'), image = art['person' + $('look' + i).value];
+  const c = $('face' + i).getContext('2d'), image = sheetOf({ look: +$('look' + i).value, outfit: 0 });
   c.clearRect(0, 0, 16, 32);
   if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
-  else { c.fillStyle = '#fff'; c.fillText(+$('look' + i).value + 1, 2, 20); }
+  else tinyPreview(c, { look: +$('look' + i).value, outfit: 0 });
 }
 function creator() {
   $('create').hidden = false;
@@ -818,10 +1263,19 @@ function creator() {
       sliders.map(([k, t]) => `<label>${t}<input type="range" id="${k}${i}" min="1" max="8" value="${2 + (i * 3 + k.length) % 6}"></label>`).join('') +
       `<label>Género<select id="gender${i}"><option value="0">Femenino</option><option value="1">Masculino</option><option value="2">No binario</option></select></label>` +
       `<div>Romance con: <label><input type="checkbox" id="f${i}">mujeres</label> <label><input type="checkbox" id="m${i}">hombres</label> <label><input type="checkbox" id="n${i}">no binarios</label></div>`;
+    box.className = i === 0 ? 'active' : '';
     $('cards').append(box);
     for (const [id, step] of [['prev', 19], ['next', 1]]) $(id + i).onclick = () => { $('look' + i).value = (+$('look' + i).value + step) % 20; face(i); };
     face(i);
   }
+  let current = 0;
+  function stepCard(step) {
+    current = (current + step + 3) % 3;
+    Array.from($('cards').children).forEach((box, n) => { box.className = n === current ? 'active' : ''; });
+    $('pageNumber').textContent = (current + 1) + ' / 3';
+  }
+  $('cardPrev').onclick = () => stepCard(-1);
+  $('cardNext').onclick = () => stepCard(1);
   $('export').onclick = exportCode; $('import').onclick = importCode;
   $('start').onclick = () => {
     api.isla_new(Date.now() >>> 0);
@@ -834,8 +1288,16 @@ function play(stored = null) {
   refresh(false, stored);
   playing = true;
   let ticks = 0;
-  setInterval(() => { api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
-  const frame = () => { if (!document.hidden) { gamepad(); draw(); } requestAnimationFrame(frame); };
+  setInterval(() => {
+    if (visiting() || plan || origin) return;
+    api.isla_tick(); tickedAt = performance.now(); refresh(true); if (++ticks % 10 === 0) save(); }, STEP);
+  const frame = () => {
+    if (!document.hidden) {
+      gamepad();
+      if (visiting()) drawVisitor(); else draw();
+    }
+    requestAnimationFrame(frame);
+  };
   requestAnimationFrame(frame);
 }
 $('reset').onclick = () => {
@@ -852,6 +1314,7 @@ async function boot() {
   await loadArt();
   api = (await WebAssembly.instantiate(module, imports)).exports;
   if (api._initialize) api._initialize();
+  loadCatalog(JSON.parse(read(api.isla_catalog())));
   api.isla_new(1);
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
@@ -865,5 +1328,10 @@ async function boot() {
     say('No se pudo leer la partida guardada.');
   }
   creator();
+  function creatorInput() {
+    if (playing) return;
+    gamepad(); requestAnimationFrame(creatorInput);
+  }
+  requestAnimationFrame(creatorInput);
 }
 boot().catch(error => say('No se pudo iniciar el juego: ' + error.message));
