@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: [fase 4.1, levantar y reunir vecinos](#fase-41) implementada. Falta la revisión en la laptop de las fases 4 y 4.1.** Primero repite los cuatro casos de QA de la fase 4 y después la lista de la 4.1. No avances a la 5 hasta revisar los resultados con el jugador. La pantalla del ESP32-S3 y el mando físico siguen pendientes y no bloquean el trabajo en la laptop.
+**Punto de corte: [4.1, mover vecinos](#fase-41), implementada con QA abierto. Siguiente propuesta: [4.2, conversaciones y paseos](#fase-42).** Primero comprueba la pulsación larga en la laptop y corrige el texto que aparece lejos del hablante (4.2a). Después, si el jugador lo pide, aborda los paseos y la incorporación de un tercero por separado. Repite los cuatro casos de QA de la fase 4 y la lista de la 4.1 antes de aprobarlas. No avances a la 5 sin revisar los resultados con el jugador. El ESP32-S3 y el mando físico quedan para más adelante.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -14,7 +14,8 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 2. Isla | Isla inicial con tres casas, tienda y plaza protegida. Cámara, costa, mar animado y zoom sin botones permanentes. | Comprobar con los PNG locales la costa al crecer, las puertas y los árboles. |
 | 3. Interfaz | Menú Guardar / Lápiz / Retrato, carrusel, editor de vecinos, ficha con Regalar y Acciones, editor de isla por categorías con vista previa, mover y deshacer. Teclado en pantalla y controles web. | Las dos comprobaciones de hardware de la lista siguiente. |
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
-| 4.1. Mover vecinos | Pulsación larga, colocación segura y encuentros por turnos en la isla y en interiores. | Probar en el HTML recompilado los gestos, la cámara, las colisiones y la continuidad tras F5. |
+| 4.1. Mover vecinos | Pulsación de 450 ms con barra de progreso, colocación segura y saludo por turnos en la isla y en interiores. | Confirmar en laptop que mantener el clic sobre un vecino caminando no abre la ficha. Repetir las pruebas de cámara, colisiones y F5. |
+| 4.2. Conversaciones y paseos | Propuesta, sin implementar. Hoy el encuentro al soltar reúne solo a dos. | Primero corregir la posición del texto; luego prolongar la charla, pasear juntos y admitir a un tercero según la confianza. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 
 ### Fase 3: estado de las tres tareas finales
@@ -136,7 +137,7 @@ Esta tabla propone acciones, no índices fijos. Valida la navegación con entrad
 
 ## 4. Una visita que se entienda sin abrir la ficha
 
-**Orden acordado:** primero el encuentro y los movimientos. Los ejemplos de conversación que siguen son el objetivo futuro, no una tarea inmediata. Retomar los diálogos cuando haya más ubicaciones, según `docs/PLAN.md`.
+**Orden acordado:** la 4.2 propone mejorar el ritmo de los turnos y cómo se mueven los vecinos con frases breves. Los diálogos personalizados, el nombre del jugador y el repertorio completo por ubicaciones siguen para el bloque final de `docs/PLAN.md`.
 
 En las visitas a viviendas, conserva la regla de que el dueño esté en casa y respeta los límites de ocupación. Ya hay decisiones de visita, conversaciones y vínculos en Game::tick() y Town::chat(). No crees un segundo sistema de amistades. El núcleo ya coordina los encuentros en casas; consulta `Game::meetings()` y el estado de la visita antes de ampliar esa lógica.
 
@@ -149,14 +150,18 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 
 **4.1a, 4.1b y 4.1c implementadas, en espera de prueba jugable.** Mantén pulsado durante 450 ms con dedo, ratón, Enter o A. Suelta para colocar. Esc o B cancela. El guardado v12 conserva los encuentros en curso y lee las versiones 6 a 11; no guarda un traslado a medias.
 
-**Verificación:** pasaron 64 pruebas de JavaScript, cuatro suites nativas de C++ y dos pruebas de Python. En una prueba local del puente compilado de forma nativa, la interfaz leyó 12 estados consecutivos con recargas entre turnos sin reiniciar el saludo ni repetir el aumento del vínculo. Falta compilar y jugar el HTML con los gráficos locales: Zig falló al renombrar archivos de caché en Windows. Antes de probar, ejecuta `python web/build.py` y abre el nuevo `web/dist/isla.html`. Recargar el HTML anterior no incorpora los cambios de C++.
+**Avance en `main`:** `7b0b5f0` incorporó los traslados y encuentros; `34bf240` mantiene la selección del mismo vecino si camina hasta un paso durante la espera. Una barra se llena sobre su cabeza antes de levantarlo. Si ya no está al alcance, no se debe capturar al que pase detrás. Un toque corto conserva la ficha.
+
+**Pruebas realizadas:** en el primer cambio pasaron 64 pruebas de JavaScript, cuatro suites nativas de C++ y dos pruebas de Python. El puente nativo conservó el saludo y el vínculo en 12 estados con recargas entre turnos. Tras el ajuste, pasaron 66 pruebas web. En la simulación con vecinos en movimiento, las cancelaciones bajaron de 5 de 43 a 0 de 43. Las 32 pulsaciones simuladas de un segundo levantaron al vecino sin abrir su ficha. No son pruebas con el ratón físico.
+
+**Reporte de laptop, pendiente de confirmar con el ajuste:** al mantener el clic izquierdo un segundo sin mover el ratón sobre el cuerpo de un vecino caminando por la isla, se abre la ficha al soltar. La cancelación al caminar no explica por sí sola la apertura de la ficha. Compila con `python web/build.py`, abre el nuevo `web/dist/isla.html` y anota el commit, si se llenó la barra, si apareció la mira y qué ocurrió al soltar. Repite con un vecino quieto y otro en marcha. No des por resuelto el reporte sin esa comprobación.
 
 **Objetivo de la fase.** Quiero poder reunir a dos vecinos sin abrir un menú. Por ejemplo, veo a Julia caminando por la plaza, la levanto, la llevo junto a Leo y la suelto. Si ambos están disponibles, se acercan, se miran, hablan por turnos y después siguen con su día. El jugador facilita el encuentro; no decide si se harán amigos.
 
 ### 4.1a. Levantar y mover sin confundir los controles
 
 - Solo en exploración o dentro de una habitación, sin fichas, menús, diálogos ni editor abiertos. Detecta el cuerpo visible del vecino, no la casilla a la que va. Fija su ID al comenzar. Si se aleja antes de completar la pulsación, no levantes al que pase detrás.
-- **Dedo o ratón:** un toque corto sigue abriendo la ficha. Al mantener unos 450 ms sobre un vecino, levántalo con una animación breve. Si el arrastre supera la tolerancia antes del umbral, cancela la pulsación larga y conserva el desplazamiento normal de la cámara. Dos dedos antes del umbral conservan la pinza; durante el traslado, cancelan sin colocar al vecino ni abrir la ficha.
+- **Dedo o ratón:** un toque corto sigue abriendo la ficha. Al mantener unos 450 ms sobre un vecino, muestra el progreso sobre su cabeza y levántalo al completar la barra. Mantén el ID original si avanza hasta un paso durante la espera. Si el arrastre supera la tolerancia antes del umbral, cancela la pulsación larga y conserva el desplazamiento normal de la cámara. Dos dedos antes del umbral conservan la pinza; durante el traslado, cancelan sin colocar al vecino ni abrir la ficha.
 - **Mando y teclado:** mantén A o Enter sobre el vecino, mueve la mira con la cruceta o las flechas y suelta A o Enter para colocarlo. B o Esc cancela sin salir de la habitación. Distingue pulsar, mantener y soltar la acción lógica `OK`; no la repitas al mantenerla. Elige un solo método de entrada por traslado.
 - **Vista a 480 × 320:** el vecino queda elevado sobre una mira pixel art. La sombra indica dónde tocarán el suelo sus pies. Evita que el dedo tape el destino. Distingue un destino válido de uno bloqueado por forma y color. En exteriores, al llegar al borde, la cámara acompaña la mira sin cambiar el zoom. No muevas la interfaz ni agregues botones permanentes.
 
@@ -179,6 +184,47 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 2. Intenta soltar en agua, muebles, puertas, otra persona y un lugar que se ocupa durante el arrastre. Cancela con B/Esc, pérdida de foco y desconexión. Guarda y recarga mientras está levantado y después de colocarlo.
 3. Comprueba un encuentro en la calle y otro en una casa, con dos y tres vecinos. Prueba una pared de por medio, otra conversación en curso, la salida del anfitrión, la noche y varias recolocaciones de la misma pareja. Al final deben volver a su rutina sin atravesar objetos ni repetir premios.
 4. Agrega pruebas de reglas y guardado en C++ y de gestos y presentación en JavaScript. Repite las pruebas de la fase 4. Registra por separado lo comprobado, lo que no pudiste ejecutar y lo pendiente en el dispositivo físico.
+
+<a id="fase-42"></a>
+## 4.2. Que se note quién habla y quién quiere quedarse
+
+**Propuesta pendiente.** Implementar y probar en orden: 4.2a → 4.2b → 4.2c. Hoy, al soltar a un vecino junto a otro, hay un saludo y una respuesta. No hay paseo compartido ni incorporación de un tercero. Acercarlos crea una oportunidad; la confianza y lo que estaban haciendo determinan cómo sigue.
+
+### 4.2a. Primero, colocar el texto sobre quien habla
+
+- **Fallo observado en la captura:** «Gracias por venir.» aparece sobre el pasto, lejos de los dos vecinos que están en el camino. Debe poder identificarse al hablante sin abrir la ficha ni mostrar nombres.
+- **Hipótesis por comprobar en `web/app.js`:** `speech()` limita el centro del texto a un ancho fijo de 480. El lienzo es de 960 × 640 y la escala cambia entre la isla y la habitación. A zoom 1, un vecino de la mitad derecha puede quedar lejos de ese límite. Reproduce antes de corregir; no sustituyas 480 por otro valor fijo.
+- Usa la cabeza del sprite que se acaba de dibujar para ese ID, con su posición interpolada y su gesto. Aplica cámara y escala una sola vez. Mide la frase con la fuente real y ajusta los renglones al espacio visible. Mantén la letra pixel art con contorno, sin una caja grande ni nombres. Dibuja el texto después de los personajes y edificios.
+- Centra la frase sobre la cabeza. Si no cabe, prueba debajo o al costado, con una pequeña punta pixel art hacia quien habla si se desplaza. No tapes caras ni controles. Si el vecino sale de cámara, oculta su frase en vez de dejarla flotando en el borde. Al cambiar de turno, retira el texto anterior.
+
+**Prueba de salida:** reproduce la captura con la pareja a la derecha; repite a izquierda, centro, esquinas, dentro de casa y con una frase de dos líneas. A 480 × 320, desplaza la cámara, cambia el zoom y prueba un cruce de vecinos. El texto debe seguir a la misma persona hasta que termine su turno y cambiar de cabeza al responder la otra.
+
+### 4.2b. Conversar un rato y después caminar juntos
+
+- Al acercarlos a mano o cuando se crucen por su cuenta, comprueba que haya una ruta corta y que ambos estén disponibles. Deja una pausa para que se miren antes del saludo. No inicies un encuentro por cada fotograma de proximidad.
+- **Ritmo inicial para probar, no una duración obligatoria:** entre amigos, 3 a 5 turnos durante unos 6 a 10 segundos. Uno habla y el otro escucha, asiente o tarda en responder. Deja silencios breves. Si uno está preocupado, el otro puede quedarse a su lado sin exigirle una respuesta. Entre desconocidos puede bastar un saludo cordial y seguir de largo.
+- **Después de hablar, que puedan seguirse.** Si quieren continuar, uno propone un destino cercano y el otro lo acompaña. Durante unos 8 a 15 segundos, caminan al lado si hay espacio o en fila a un paso en un camino estrecho. El de delante espera al otro en un giro; alterna quién guía entre paseos. Elige una meta común, no dos vecinos persiguiéndose entre sí. En interiores, limita el recorrido a un punto libre de la misma sala.
+- Llegan, se detienen un instante y se despiden. Si alguien tiene hambre, debe irse a dormir, sale de viaje o no hay ruta, permite que se retire antes. Nadie se teletransporta, atraviesa muebles ni bloquea una puerta. Deja pasar un tiempo antes de repetir el encuentro con la misma pareja.
+
+### 4.2c. ¿Se suma el tercero?
+
+La regla es la misma si se acerca solo o si lo coloca el jugador. Primero comprueba que pueda llegar, que no esté ocupado y que haya un sitio libre. Valora **su relación con cada uno** y la disposición de quienes ya hablan. Decide una vez al llegar, no en cada paso hasta que lo acepten. Para esta primera versión, máximo tres.
+
+| Situación | Reacción propuesta |
+| --- | --- |
+| Conoce bien a los dos | Espera una pausa. Le hacen espacio y puede sumarse a la charla o al paseo si los tres están de ánimo. |
+| Es amigo de uno y no conoce al otro | Su amigo puede presentarlo. El otro puede corresponder o limitarse a saludar. Si se queda, empieza escuchando, sin actuar como íntimo. |
+| Apenas los conoce o no se han presentado | Saluda de lejos o sigue su ruta. Puede quedarse si lo invitan; estar cerca no le da confianza automática. |
+| Hay una pelea, prisa o alguien necesita hablar en privado | No se mete en medio. Puede saludar y retirarse sin enfado ni penalización. |
+
+- Si entra, los otros se giran y abren un pequeño triángulo. Espera el final de la frase actual: no reinicies el saludo ni hagas hablar a los tres a la vez. Si uno se va, los otros dos pueden continuar. Si no hay invitación, el tercero sigue con su día sin insistir ni quedarse bloqueando el camino.
+- **Ejemplo:** Julia y Leo van a dar una vuelta. Llega Mara, amiga de Julia. Julia se detiene y dice «Leo, ella es Mara». Leo, si tiene tiempo, responde «¿Vienes con nosotros?». Si va apurado, puede despedirse y dejar que Julia y Mara sigan juntas. El jugador no elige la respuesta.
+
+### Reglas y pruebas de la 4.2
+
+- Amplía los encuentros y las visitas existentes. En C++ conserva participantes, turno, destino, decisión de ingreso y salida; en la web, posición del texto, miradas y gestos. Reutiliza los vínculos existentes y `Town::chat()`. No llames automáticamente a las tres parejas por formar un trío. Un gesto, un turno, un paseo o una recolocación no otorgan XP por sí solos.
+- No mezcles habitaciones ni omitas la capacidad de una casa. Si el anfitrión sale, se aplican las reglas de visita. Si el jugador levanta a alguien, libera su lugar y deja que los demás continúen si pueden. El encuentro avanza aunque no se esté mirando; F5 no repite presentaciones, decisiones ni premios.
+- Prueba cada fila de la tabla por acercamiento natural y colocación manual. Incluye un tercero que llega a mitad de frase, un camino estrecho, un muro, una salida bloqueada y la retirada de quien guiaba. Guarda y recarga durante la presentación y el paseo. Comprueba vínculo, XP y retorno a la rutina. Registra qué se observó jugando y qué se simuló.
 
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 
