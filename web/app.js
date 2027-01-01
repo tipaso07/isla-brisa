@@ -883,10 +883,24 @@ function foodIcon(food) {
   }
   return canvas;
 }
+// The garment alone, cut to its own edges so it fills the little picture.
+function drawTrimmed(c, layer) {
+  const [frame, pen] = canvasOf(32);
+  pen.drawImage(layer, 18*16, 32, 16, 32, 0, 0, 16, 32);
+  const data = pen.getImageData(0, 0, 16, 32).data;
+  let left = 16, top = 32, right = 0, bottom = 0;
+  for (let y=0; y<32; y++) for (let x=0; x<16; x++) if (data[(y*16+x)*4+3]) {
+    left = Math.min(left,x); top = Math.min(top,y); right = Math.max(right,x+1); bottom = Math.max(bottom,y+1);
+  }
+  if (right <= left) return;
+  const w = right-left, h = bottom-top, scale = 16/Math.max(w,h);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(frame, left, top, w, h, (16-w*scale)/2, (16-h*scale)/2, w*scale, h*scale);
+}
 function outfitIcon(id) {
   const [canvas,c]=canvasOf(16);
   const layer=art['outfit'+id];
-  if (layer) c.drawImage(layer, 18*16, 46, 16, 16, 0, 0, 16, 16);
+  if (layer) drawTrimmed(c, layer);
   else pixels(c,['....kk....kk....','...kcckkkkcck...','..kccccccccccck.','.kcccccccccccck.','.kcckcccccckcck.','..kk.kcccck.kk..','.....kcccck.....','.....kcccck.....','.....kcccck.....','.....kkkkkk.....'],
     {k:'#24383c',c:shirt({outfit:id})},3);
   return canvas;
