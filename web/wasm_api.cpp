@@ -43,6 +43,8 @@ API(isla_add) int isla_add(int energy, int talk, int expression, int decision, i
     return game->addCharacter({buffer, {energy, talk, expression, decision},
                                static_cast<Gender>(gender), static_cast<std::uint8_t>(openTo), look});
 }
+// The new name is read from the buffer.
+API(isla_edit) int isla_edit(int id, int look) { return game->editCharacter(id, buffer, look); }
 API(isla_travel) int isla_travel(int id) { return game->travel(id); }
 // The dish name is read from the buffer.
 API(isla_invent) int isla_invent(int first, int second) { return game->invent(buffer, first, second); }

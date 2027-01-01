@@ -78,6 +78,8 @@ public:
     int add(const Profile& profile);
     int size() const { return static_cast<int>(people_.size()); }
     const Character& character(int id) const { return people_.at(id); }
+    // Changes name and appearance only; everything else about the character stays.
+    bool edit(int id, const std::string& name, int look);
 
     Bond bond(int a, int b) const;
     int friendship(int from, int to) const; // -100 .. 100, not symmetric

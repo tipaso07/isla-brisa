@@ -51,6 +51,13 @@ int Town::add(const Profile& profile) {
     return size() - 1;
 }
 
+bool Town::edit(int id, const std::string& name, int look) {
+    if (!valid(id) || name.empty() || name.size() > 48 || look < 0 || look >= kLooks) return false;
+    people_[id].profile.name = name;
+    people_[id].profile.look = look;
+    return true;
+}
+
 bool Town::valid(int a, int b) const { return valid(a) && valid(b) && a != b; }
 
 Town::Pair& Town::pair(int a, int b) {

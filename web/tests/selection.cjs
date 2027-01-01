@@ -70,7 +70,7 @@ test('la cabeza y los pies siguen al sprite con zoom y cámara',()=>{
 });
 test('el carrusel, cambiar modo y la paleta no guardan ni reinician paseos',()=>{
   const g=game();g.frame(350);
-  g.elements.menu.onclick();g.elements.who.onclick();g.elements.list.children[0].onclick();
+  g.elements.menu.onclick();g.elements.who.onclick();g.elements.list.children[1].onclick();
   assert.equal(g.run('selected'),0);
   g.elements.menu.onclick();g.elements.pencil.onclick();g.elements.list.children[0].onclick();g.elements.list.children[1].onclick();
   assert.equal(g.run('mode'),'construir');
@@ -105,8 +105,8 @@ test('zoom conserva el punto elegido y no cambia en interiores',()=>{
 test('menú cerrado, guardado manual, pensamiento y retratos sin contador',()=>{
   const g=game();g.frame(350);
   g.elements.menu.onclick();g.elements.who.onclick();
-  assert.equal(g.elements.list.children.length,2);
-  assert.equal(g.elements.list.children[1].children[1].text,'Vecino 1');
+  assert.equal(g.elements.list.children.length,3); // editar + dos vecinos
+  assert.equal(g.elements.list.children[2].children[1].text,'Vecino 1');
   assert.equal(g.elements.tools.hidden,true);
   g.tapAt(195,199);assert.equal(g.run('selected'),-1);
   assert.equal(g.elements.tools.hidden,true);

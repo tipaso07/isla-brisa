@@ -16,6 +16,7 @@ public:
     explicit Game(std::uint32_t seed = 1); // lays out the starting island
 
     int addCharacter(const Profile& profile);
+    bool editCharacter(int id, const std::string& name, int look) { return town_.edit(id, name, look); }
     void tick();
     void catchUp(int hours);
 

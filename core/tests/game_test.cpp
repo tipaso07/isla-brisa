@@ -19,6 +19,10 @@ int main() {
     CHECK(g.map().objects().size() == 11);
     for (const char* n : {"Uno", "Dos con espacio", "Tres:3"}) CHECK(g.addCharacter({n}) >= 0);
 
+    CHECK(g.editCharacter(1, "Nueva", 7));
+    CHECK(g.town().character(1).profile.name == "Nueva" && g.town().character(1).profile.look == 7);
+    CHECK(g.editCharacter(1, "Dos con espacio", 7));
+    CHECK(!g.editCharacter(1, "", 7) && !g.editCharacter(3, "X", 0) && !g.editCharacter(0, "X", 99));
     CHECK(g.home(0) != g.home(1) && g.home(1) != g.home(2) && g.home(0) != g.home(2));
     CHECK(g.map().width() == 24 && g.map().height() == 16);
     for (const Point door : {Point{5,6}, Point{12,6}, Point{19,6}, Point{4,13}, Point{13,12}}) {

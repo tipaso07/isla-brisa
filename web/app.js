@@ -62,7 +62,8 @@ function hud() {
   $('hud').textContent = `Nivel ${state.level} · ${state.xp} exp${need ? ' / ' + need : ''} · Día ${1 + Math.floor(state.hour / 24)}, ${state.hour % 24}:00`;
 }
 
-const canvas = $('c'), ctx = canvas.getContext('2d');
+const canvas = $('c');
+let ctx = canvas.getContext('2d'); // swapped for a moment to draw thumbnails
 const rect = (x, y, w, h, colour) => { ctx.fillStyle = colour; ctx.fillRect(x, y, w, h); };
 function label(text, x, y, colour) { ctx.fillStyle = colour; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(text, x, y); }
 
@@ -170,10 +171,15 @@ function ripple(tx, ty, x, y) {
   const wave = Math.min(phase, 8 - phase) * 2;
   rect(x + 4 + wave, y + 8 + seed % 14, 8, 2, '#b5ecea');
 }
-function ground(tx, ty, px, py) {
-  const at = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 2 : +state.tiles[y * state.w + x];
+// Water next to a path or sand gets its own bank, cut from the grass edge pieces:
+// [offset x, offset y, piece, source x, source y, width, height]
+const BANKS = [
+  [0, -1, 'water6', 0, 6, 16, 10, 0, 0], [0, 1, 'water2', 0, 0, 16, 7, 0, 18],
+  [-1, 0, 'water4', 9, 0, 7, 16, 0, 0], [1, 0, 'water8', 0, 0, 7, 16, 18, 0]];
+const islandTile = (x, y) => x < 0 || y < 0 || x >= state.w || y >= state.h ? 2 : +state.tiles[y * state.w + x];
+function ground(tx, ty, px, py, at = islandTile) {
   const tile = at(tx, ty);
-  if (tile === 2 && (tx < 0 || ty < 0 || tx >= state.w || ty >= state.h))
+  if (at === islandTile && tile === 2 && (tx < 0 || ty < 0 || tx >= state.w || ty >= state.h))
     return ocean(tx, ty, px, py);
   if (!art.dirt22) {
     rect(px, py, T, T, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][tile]);
@@ -184,10 +190,17 @@ function ground(tx, ty, px, py) {
   const full = { 1: 'dirt21', 2: 'water22' }[tile];
   if (full) {
     ctx.drawImage(art[full], px, py, T, T);
-    if (tile === 2) ripple(tx, ty, px, py);
+    if (tile !== 2) return;
+    ripple(tx, ty, px, py);
+    for (const [dx, dy, name, sx, sy, w, h, x, y] of BANKS)
+      if ([1, 3].includes(at(tx + dx, ty + dy))) ctx.drawImage(art[name], sx, sy, w, h, px + x, py + y, w * 2, h * 2);
     return;
   }
-  if (tile === 3) return rect(px, py, T, T, '#e8c878');
+  if (tile === 3) {
+    rect(px, py, T, T, '#e8c878');
+    for (const [x, y] of [[6, 8], [22, 4], [14, 20], [26, 24], [4, 26]]) rect(px + x, py + y, 2, 2, '#cfa95c');
+    return;
+  }
   ctx.drawImage(art.dirt22, px, py, T, T);
   for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     const v = at(tx, ty + sy), h = at(tx + sx, ty), d = at(tx + sx, ty + sy);
@@ -197,7 +210,8 @@ function ground(tx, ty, px, py) {
       if (v === other && h === other) piece = [[1, 3], [7, 5]][row][col];
       else if (v === other) piece = sy < 0 ? 2 : 6;
       else if (h === other) piece = sx < 0 ? 8 : 4;
-      else if (d === other && v === 0 && h === 0) piece = [[11, 12], [10, 9]][row][col];
+      else if (d === other && v === 0 && h === 0)
+        piece = (other === 1 ? [[11, 12], [10, 9]] : [[12, 13], [11, 10]])[row][col];
       if (piece) ctx.drawImage(art[name + piece], col * 8, row * 8, 8, 8, px + col * 16, py + row * 16, 16, 16);
     }
   }
@@ -404,10 +418,15 @@ function drawFace(parent, p) {
 function thumbnail(it) {
   const [c, pen] = canvasOf(32);
   const fill = (x, y, w, h, colour) => { pen.fillStyle = colour; pen.fillRect(x, y, w, h); };
-  if (it[2] !== null) {
-    const image = art[[ 'dirt22', 'dirt21', 'water22' ][it[2]]];
-    if (image) pen.drawImage(image, 0, 0, 32, 32);
-    else fill(2, 2, 28, 28, ['#7cc45f', '#d8b47a', '#4aa3d8', '#f0dc9a'][it[2]]);
+  if (it[2] !== null) { // a patch of it in the middle of grass, as it will look on the map
+    c.width = c.height = 64;
+    pen.imageSmoothingEnabled = false;
+    const screen = ctx;
+    ctx = pen;
+    const at = (x, y) => x === 1 && y === 1 ? it[2] : 0;
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) ground(x, y, x * T - 16, y * T - 16, at);
+    if (it[2] === 0 && art.water9) ctx.drawImage(art.water9, 0, 0, 64, 64); // grass with tufts
+    ctx = screen;
     return c;
   }
   const image = spriteOf(0, it[3]);
@@ -452,6 +471,7 @@ function list() {
   who.setAttribute('aria-expanded',String(tray === 'people'));
   row.textContent = ''; row.hidden = !tray;
   row.className = tray || '';
+  if (tray === 'people') entry('Editar vecinos', editIcon(), () => { openEditor(selected >= 0 ? selected : 0); }, false, 'Editar');
   if (tray === 'people') state.people.forEach((p, i) => {
     const holder = document.createElement('b');
     drawFace(holder, p);
@@ -467,8 +487,52 @@ function list() {
     entry('Borrar', symbol('✖'), () => { mode = mode === 'borrar' ? 'mirar' : 'borrar'; list(); }, mode === 'borrar', 'Borrar');
     entry('Deshacer', symbol('↩'), () => { say(ERRORS[api.isla_undo()] || 'Deshecho.'); save(); refresh(); }, false, 'Deshacer');
   } else unlocked.filter(e => CATEGORIES[category][1](e.it)).forEach(({ it, i }) =>
-    entry(it[0], thumbnail(it), () => { mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i));
+    entry(it[0], thumbnail(it), () => { mode = 'construir'; item = i; say(it[0]); list(); }, mode === 'construir' && item === i, it[0]));
 }
+// An empty silhouette with a pencil: "change who they are".
+function editIcon() {
+  const [c, pen] = canvasOf(32);
+  const fill = (colour, ...boxes) => { pen.fillStyle = colour; boxes.forEach(b => pen.fillRect(...b)); };
+  fill('#8a9aa0', [8, 4, 14, 2], [6, 6, 18, 12], [8, 18, 14, 2], [6, 22, 16, 2], [4, 24, 18, 8]);
+  fill('#36394c', [20, 27, 5, 5], [22, 23, 7, 7], [24, 19, 8, 8]);
+  fill('#f7b734', [22, 25, 4, 4], [24, 23, 4, 4], [26, 21, 4, 4]);
+  fill('#f58476', [28, 20, 3, 4]);
+  fill('#ffe2a2', [21, 28, 3, 3]);
+  return c;
+}
+// Name and appearance of a neighbour. Nothing changes until "Guardar".
+let editing = null; // { id, look }
+function openEditor(id) {
+  show(false);
+  editing = { id, look: state.people[id].look };
+  $('editor').hidden = false;
+  $('newName').value = state.people[id].name;
+  $('chips').textContent = '';
+  state.people.forEach((p, i) => {
+    const b = document.createElement('button');
+    if (i === id) b.className = 'on';
+    b.setAttribute('aria-label', 'Editar a ' + p.name);
+    drawFace(b, p);
+    b.onclick = () => openEditor(i);
+    $('chips').append(b);
+  });
+  preview();
+}
+function preview() {
+  const c = $('preview').getContext('2d'), image = art['person' + editing.look];
+  c.clearRect(0, 0, 16, 32);
+  if (image) c.drawImage(image, 18 * 16, 32, 16, 32, 0, 0, 16, 32);
+  else portrait(c, { ...state.people[editing.id], look: editing.look }, 0, 12, 16);
+}
+function closeEditor() { editing = null; $('editor').hidden = true; }
+for (const [id, step] of [['lookPrev', 19], ['lookNext', 1]])
+  $(id).onclick = () => { editing.look = (editing.look + step) % 20; preview(); };
+$('cancelEdit').onclick = closeEditor;
+$('applyEdit').onclick = () => {
+  write($('newName').value.trim());
+  if (!api.isla_edit(editing.id, editing.look)) return say('Escribe un nombre.');
+  closeEditor(); save(); refresh(); say('Cambios guardados.');
+};
 $('menu').onclick = () => { if (toolsOpen) back(); else show(true); renderView(); };
 $('who').onclick = () => show(true, 'people');
 $('list').onwheel = e => { e.preventDefault(); $('list').scrollLeft += e.deltaY || e.deltaX; };
@@ -587,7 +651,8 @@ canvas.onpointercancel = canvas.onlostpointercapture = e => { fingers.delete(e.p
 function shortcut(key) {
   if (key === 'Menu') { show(!toolsOpen); return renderView(); }
   if (key === 'Back') {
-    if (toolsOpen) back();
+    if (editing) closeEditor();
+    else if (toolsOpen) back();
     else if (inside >= 0) inside = -1;
     else selected = -1;
     return renderView();

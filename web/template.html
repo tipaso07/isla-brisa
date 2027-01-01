@@ -32,14 +32,20 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #list b{display:contents}
 #list canvas.portrait{width:calc(var(--btn) - 12px);height:calc(var(--btn) - 12px)}
 #list canvas{filter:drop-shadow(0 1px #17323f90)}
-#list.edit{background:#fff3c6;border:2px solid #353d3b;border-radius:8px;box-shadow:0 2px #253c4266}
-#list.edit button{flex-basis:30%;color:#253c42;text-shadow:none;font-size:8px;line-height:10px;justify-content:center}
-#list.edit canvas.portrait{width:calc(var(--btn) - 16px);height:calc(var(--btn) - 16px)}
-#list.edit button canvas:only-child{width:calc(var(--btn) - 8px);height:calc(var(--btn) - 8px)}
+#list.people{width:calc(var(--btn) * 4 + 15px)}
+#list.people button{flex-basis:25%}
+#list.edit,#list.people{background:#fff3c6;border:2px solid #353d3b;border-radius:8px;box-shadow:0 2px #253c4266}
+#list.people button,#list.edit button{color:#253c42;text-shadow:none}
+#list.edit button{flex-basis:30%;font-size:8px;line-height:10px;justify-content:center}
+#list.edit canvas.portrait{width:calc(var(--btn) - 14px);height:calc(var(--btn) - 14px)}
 #list.edit button.on{background:#ffc94d}
 #list i{font:normal 18px/20px system-ui}
 #list button:focus-visible,#tools button:focus-visible{outline:3px solid #fcbd40;outline-offset:-3px}
 #thought{position:absolute;inset:8px auto auto 50%;transform:translateX(-50%);width:max-content;max-width:86%;background:#fff9e2;color:#17323f;box-shadow:0 2px #343a435c;border:2px solid #333f48;border-radius:10px;pointer-events:none;padding:6px 10px;font:bold clamp(11px,2.7vw,14px) system-ui;text-align:center}
+#editor{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#17323fe6;z-index:2}
+#editor .row{align-items:center}#editor button{padding:5px 10px}#editor input{width:140px;border-radius:8px;border:0;padding:5px 8px;text-align:center}
+#chips{display:flex;gap:6px;max-width:100%;overflow-x:auto}#chips button{padding:3px}#chips canvas{display:block}
+#preview{width:40px;height:80px}
 textarea{width:100%;box-sizing:border-box;border-radius:8px}
 canvas.face{width:48px;height:96px;border-radius:0}
 #msg{color:#ffe9a8;text-align:center}#news,#info{font-size:12px;text-align:center}
@@ -60,6 +66,7 @@ canvas.face{width:48px;height:96px;border-radius:0}
   <button id="pencil" title="Editar isla" aria-label="Editar isla"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#36394c" d="M1 15L2 10L11 1H13L15 3V5L6 14Z"/><path fill="#f7b734" d="M3 10L10 3L13 6L6 13Z"/><path fill="#f58476" d="M11 2L12 2L14 4V5L13 6L10 3Z"/><path fill="#ffe2a2" d="M3 10L6 13L3 13Z"/></svg></button>
   <button id="who" aria-label="Vecinos" aria-controls="list" aria-expanded="false"></button>
 </div>
+<div id="editor" role="dialog" aria-label="Editar vecinos" hidden><div id="chips"></div><div class="row"><button id="lookPrev" aria-label="Apariencia anterior">‹</button><canvas id="preview" width="16" height="32"></canvas><button id="lookNext" aria-label="Apariencia siguiente">›</button></div><input id="newName" maxlength="12" aria-label="Nombre" placeholder="Nombre"><div class="row"><button id="cancelEdit">Cancelar</button><button id="applyEdit">Guardar</button></div></div>
 <button id="menu" aria-label="Menú de la isla" aria-controls="tools" aria-expanded="false">‹</button></div>
 <div id="news"></div>
 <div id="info"></div>
