@@ -125,6 +125,22 @@ test('450 ms capturan al vecino pintado; un toque corto abre la ficha y un arras
   const t=lifting();t.tapAt(x,y);assert.equal(t.run('selected'),0);
 });
 
+test('al caminar durante la espera, sigue al vecino original aunque otro pase bajo el dedo',()=>{
+  const g=lifting(),{x,y}=g;
+  g.event('down',x,y);
+  g.run('visiblePeople[0].x+=23;visiblePeople[1].x=cursor.x-16');
+  assert.equal(g.run('personAt(cursor.x,cursor.y)'),1);
+  g.frame(1150);g.event('up',x,y);
+  assert.equal(g.run("calls.join('/')"),'up0/0:6:6:1');
+  assert.equal(g.run('selected'),-1);
+});
+
+test('si el vecino ya no está a un paso no captura a nadie ni abre la ficha',()=>{
+  const g=lifting(),{x,y}=g;
+  g.event('down',x,y);g.run('visiblePeople[0].x+=80');g.frame(1150);g.event('up',x,y);
+  assert.equal(g.run('!lift && selected<0 && !calls.length'),true);
+});
+
 test('un cruce de vecinos no cambia la identidad; un segundo dedo cancela sin colocar',()=>{
   const g=lifting(),{x,y}=g;
   g.event('down',x,y);g.run('visiblePeople[0].i=1');g.frame(1200);g.event('up',x,y);

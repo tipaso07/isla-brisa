@@ -1710,6 +1710,14 @@ function cancelLift() {
     endCarry(a,false);
   }
 }
+// Lock to the actor under the initial press, not the tile. In 450 ms a
+// walking resident can move most of a step away from a stationary finger.
+function pressedBody(a) {
+  const b=visiblePeople.find(v=>v.i===a.i);
+  if (!b) return null;
+  const x=a.p.x/scaleAt(), y=a.p.y/scaleAt();
+  return x>=b.x-T && x<b.x+2*T && y>=b.top-T && y<b.bottom+T ? b : null;
+}
 function checkLift() {
   const a = lift;
   if (!a) return;
@@ -1717,7 +1725,12 @@ function checkLift() {
   if (!canLift() || inside !== a.room || !p || p.away || p.inside !== a.room) return cancelLift();
   if (a.up || performance.now()-a.at < LONG_PRESS) return;
   if (a.room>=0 && indoor.get(a.i)?.leaving) return cancelLift();
-  if (hitAt(a.p)!==a.i || !beginCarry(a)) return cancelLift();
+  if (!pressedBody(a)) return cancelLift();
+  if (!beginCarry(a)) {
+    cancelLift();
+    say(night() ? 'Está descansando.' : 'Ahora no puedes mover a este vecino.');
+    return;
+  }
   a.up = true;
   a.raisedAt = a.scrollAt = performance.now();
   drag = null;
@@ -1769,7 +1782,19 @@ function scrollCarry(a) {
 }
 function paintCarry() {
   const a=lift;
-  if (!a?.up) return;
+  if (!a) return;
+  if (!a.up) {
+    const elapsed=performance.now()-a.at;
+    const b=pressedBody(a);
+    if (!b || elapsed<90) return;
+    // Keep the fill clear of the face, including at the top of a room.
+    const x=Math.max(0,Math.min(WIDTH/scaleAt()-32,Math.round(b.x)));
+    const y=Math.max(0,Math.min(HEIGHT/scaleAt()-8,Math.round(b.top>=10 ? b.top-10 : b.bottom+2)));
+    rect(x,y,32,8,'#253444');
+    rect(x+2,y+2,28,4,'#fff2c1');
+    rect(x+2,y+2,Math.min(28,Math.floor(28*elapsed/LONG_PRESS)),4,'#56ce95');
+    return;
+  }
   const target=carryTarget(a), ok=canDrop(a,target);
   const x=inside<0 ? Math.round((target.x-cam.x)*T) : target.x;
   const y=inside<0 ? Math.round((target.y-cam.y)*T) : target.y;
