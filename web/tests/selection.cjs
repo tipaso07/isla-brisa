@@ -91,9 +91,18 @@ test('arrastre, cancelación y pinza no tocan el mundo; editar sí guarda',()=>{
   for (const [name,x,id] of [['down',90,1],['move',160,1],['up',160,1],['down',90,1],['cancel',90,1],['up',90,1],
     ['down',90,1],['down',150,2],['move',190,2],['up',190,2],['up',90,1]]) g.event(name,x,70,id);
   assert.deepEqual(g.counts(),[0,2]);
-  g.tapAt(100,110);assert.deepEqual(g.counts(),[0,2]);
-  g.elements.confirmPlan.onclick();assert.deepEqual(g.counts(),[1,3]);
+  g.tapAt(100,110);assert.deepEqual(g.counts(),[1,3]);
   assert.equal(g.run('moves[1].fromX'),9);
+});
+test('el suelo se pinta con cada toque y los edificios siguen pidiendo confirmar',()=>{
+  const g=game();g.frame(0);
+  g.run("show(true,'edit');mode='construir';item=1;let painted=0;api.isla_paint=()=>(painted++,0);api.isla_place=()=>0");
+  g.tapAt(100,110);g.tapAt(170,110);g.tapAt(240,110);
+  assert.equal(g.run('painted'),3);assert.equal(g.run('plan'),null);
+  assert.equal(g.elements.plan.hidden,true);
+  g.run('item=ITEMS.findIndex(it=>it[2]===null)');
+  g.tapAt(100,200);
+  assert.equal(g.elements.confirmPlan.hidden,false);assert.equal(g.run('painted'),3);
 });
 test('mover solo aplica al confirmar; no cobra ni guarda al cancelar o rechazar',()=>{
   const g=game();g.data.objects=[[9,2,2,1]];
@@ -312,7 +321,7 @@ test('doble toque en terreno libre alterna el zoom, nunca en agua, edición ni i
   g.tapAt(156,118);g.tapAt(156,118);assert.equal(g.run('zoom'),2);
   g.run("state.tiles='2'.repeat(1200)");
   g.tapAt(130,130);g.tapAt(130,130);assert.equal(g.run('zoom'),2);
-  g.run("mode='construir';item=1");
+  g.run("mode='construir';item=1;api.isla_paint=()=>1"); // Same ground: nothing changes.
   g.tapAt(130,130);g.tapAt(130,130);
   assert.equal(g.run('zoom'),2);assert.deepEqual(g.counts(),[0,2]);
 });

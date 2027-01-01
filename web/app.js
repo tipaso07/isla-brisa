@@ -1112,6 +1112,13 @@ function propose(x,y) {
   const left = op === 2 ? found?.[2] ?? x : x - ((w-1) >> 1);
   const top = op === 2 ? found?.[3] ?? y : y - h + 1;
   const value = op === 0 ? it[2] : it[3] ?? 0;
+  if (op === 0) { // Ground is painted tile by tile as you touch, with nothing to confirm.
+    resetPlan();
+    const result = api.isla_paint(left,top,value);
+    if (result) { draw(); return say(ERRORS[result] || 'No hay cambios aquí.'); }
+    $('msg').textContent = '';
+    refresh(); save(); return draw();
+  }
   const args = [op,left,top,value,origin?.[2] ?? 0,origin?.[3] ?? 0];
   plan = {args,w,h,door:footprint?.[7] ?? -1,error:api.isla_preview(...args)};
   if (plan.error) say(ERRORS[plan.error] || 'No hay cambios aquí.');
@@ -1135,8 +1142,7 @@ function drawPlan() {
   const l = (x-cam.x)*T, t = (y-cam.y)*T, colour = error || op === 2 ? '#ff574a' : '#e2ff80';
   ctx.save();
   ctx.globalAlpha = 0.63;
-  if (op === 0) ground(x,y,l,t,() => value);
-  else if (op !== 2) building([origin?.[0] ?? 0,value,x,y]);
+  if (op !== 2) building([origin?.[0] ?? 0,value,x,y]);
   ctx.globalAlpha = 0.23;
   rect(l,t,w*T,h*T,colour);
   ctx.restore();
@@ -1148,7 +1154,7 @@ $('confirmPlan').onclick = () => {
   if (!plan || plan.error) return;
   const [op,x,y,value,sx,sy] = plan.args;
   // Recheck in the core: a walker may have moved since the preview.
-  const result = [() => api.isla_paint(x,y,value), () => api.isla_place(x,y,value),
+  const result = [null, () => api.isla_place(x,y,value),
     () => api.isla_erase(x,y), () => api.isla_move(sx,sy,x,y)][op]();
   if (result) { plan.error = result; planButtons(); draw(); return say(ERRORS[result] || 'Sin cambios.'); }
   resetPlan(); refresh(); save();

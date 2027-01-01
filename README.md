@@ -14,7 +14,7 @@ Juego original de vida en una isla, para una placa Waveshare ESP32-S3-Touch-LCD-
 - El estómago muestra la saciedad (100 % = lleno). Cada vecino descubre sus propios favoritos al probar platos que le gustan. Sus tres relaciones más cercanas aparecen por orden de amistad; no se rellenan con desconocidos.
 - El guardado 8 importa los formatos 6 y 7. Los gustos ya probados se registran a partir de esta versión. Haz una copia de tu partida antes de volver a una versión anterior.
 - Para componer los personajes por capas, coloca los paquetes originales extraídos en `resources/` junto a la carpeta del repositorio, o define `ISLA_BRISA_RESOURCES` antes de compilar. Los demás gráficos se siguen leyendo desde `assets/`. No publiques las imágenes ni el HTML compilado que las incluye.
-- Doble toque en terreno libre para cambiar el zoom. En el editor, toca el destino y confirma; al mover, primero elige el objeto. Cancelar no modifica la isla.
+- Doble toque en terreno libre para cambiar el zoom. En el editor, el suelo (agua, arena, tierra, camino) se pinta con cada toque; para edificios y objetos, toca el destino y confirma; al mover, primero elige el objeto. Cancelar no modifica la isla.
 
 ### Controles web
 
