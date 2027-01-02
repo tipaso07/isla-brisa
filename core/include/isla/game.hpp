@@ -155,6 +155,8 @@ private:
         Visit visit;
         int home = kNoObject;
         int rest = 0; // no spontaneous gathering until it reaches zero
+        int blocked = 0;      // ticks waiting for somebody to clear the way
+        bool stepped = false; // already moved this tick
     };
 
     std::vector<Actor> actors() const;
@@ -162,6 +164,7 @@ private:
     void step();
     void meetings();
     void move(int id);
+    void separate(); // nobody ends a tick on somebody else
     void decide(int id);
     void assignHomes();
     bool ownerInside(int house) const;

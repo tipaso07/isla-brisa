@@ -344,6 +344,7 @@ bool Game::drop(int id, Point to, bool commit) {
         else invite(id,spot.self);
     }
     else if (available(id) && actor(id).inside==liftRoom_) restoreOrigin(id);
+    separate();
     return spot.kind != 0;
 }
 
@@ -1157,6 +1158,7 @@ void Game::conversations() {
 void Game::move(int id) {
     if (lifted_ == id || held_ == id || encounter(id)) return;
     Walker& w = walkers_[id];
+    if (w.stepped) return;
     if (town_.character(id).away) return;
     if (w.actor.inside != kNoObject) {
         if (w.actor.inside == w.home && town_.want(id) == Want::Rest) return;
@@ -1199,8 +1201,58 @@ void Game::move(int id) {
         w.goal = kNoObject;
         return;
     }
+    // Never into somebody. Face to face they pass each other; otherwise wait
+    // a moment and then look for another way.
+    for (int j=0; j<town_.size(); ++j) {
+        if (j==id || j==lifted_ || town_.character(j).away || actor(j).inside != kNoObject ||
+            !(actor(j).pos == next)) continue;
+        Walker& o = walkers_[j];
+        if (j != held_ && !o.stepped && !encounter(j) && !o.path.empty() && o.path.front() == w.actor.pos) {
+            o.actor.pos = w.actor.pos;
+            o.path.erase(o.path.begin());
+            o.stepped = true;
+            o.blocked = 0;
+            break;
+        }
+        if (++w.blocked >= 2) { w.path.clear(); w.goal = kNoObject; w.blocked = 0; }
+        return;
+    }
+    w.blocked = 0;
+    w.stepped = true;
     w.actor.pos = next;
     w.path.erase(w.path.begin());
+}
+
+// Doors, loaded games and other shortcuts can still leave two on one tile:
+// the one who is not busy talking takes the nearest free step.
+void Game::separate() {
+    const auto outside = [this](int i) {
+        return i != lifted_ && !town_.character(i).away && actor(i).inside == kNoObject;
+    };
+    for (int b=1; b<town_.size(); ++b)
+        for (int a=0; a<b; ++a) {
+            if (!outside(a) || !outside(b) || !(actor(a).pos == actor(b).pos)) continue;
+            const int who = encounter(b) && !encounter(a) ? a : b;
+            const Point from = actor(who).pos;
+            std::vector<Point> route;
+            bool moved = false;
+            for (int radius=1; radius<=4 && !moved; ++radius)
+                for (int dy=-radius; dy<=radius && !moved; ++dy) {
+                    const int dx = radius-std::abs(dy);
+                    // Sideways first: one above the other still hides a face.
+                    for (const int side : {dx,-dx}) {
+                        const Point to{from.x+side, from.y+dy};
+                        if (!freeOutside(who,to) || !map_.findPath(from,to,route)) continue;
+                        walkers_[who].actor.pos = to;
+                        walkers_[who].path.clear();
+                        walkers_[who].goal = kNoObject;
+                        for (auto& e : encounters_)
+                            for (Member& m : e.members) if (m.id == who) m.seat = to;
+                        moved = true;
+                        break;
+                    }
+                }
+        }
 }
 
 void Game::meetings() {
@@ -1261,8 +1313,10 @@ void Game::step() {
     const int count = static_cast<int>(walkers_.size());
     if (lifted_ >= 0 && !available(lifted_)) lifted_ = -1;
     conversations();
+    for (Walker& w : walkers_) w.stepped = false;
     for (int i = 0; i < count; ++i) move(i);
     sendVisitorsOut();
+    separate();
     if (lifted_ >= 0 && actor(lifted_).inside != liftRoom_) lifted_ = -1;
     meetings();
     crossings();

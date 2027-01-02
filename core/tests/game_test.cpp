@@ -845,6 +845,30 @@ static void onTopIndoors() {
     CHECK(!g.drop(0,{160,160},true) && !g.encounter(0));
 }
 
+// Whatever they or the player do, two residents never share a tile outdoors.
+static void nobodyOnTop() {
+    for (int seed=1; seed<=40; ++seed) {
+        Game g(seed);
+        for (const char* name : {"Ana","Leo","Mara","Sol"}) g.addCharacter({name});
+        for (int k=0;k<1500;++k) {
+            g.tick();
+            if (k%37==0) {
+                const int a=(k/37+seed)%4, b=(a+1+k%3)%4;
+                if (g.actor(a).inside==kNoObject && g.actor(b).inside==kNoObject && g.lift(a))
+                    g.drop(a,g.actor(b).pos,true);
+                g.tick();
+            }
+            for (int a=0;a<4;++a) for (int b=a+1;b<4;++b)
+                if (g.actor(a).inside==kNoObject && g.actor(b).inside==kNoObject &&
+                    !g.town().character(a).away && !g.town().character(b).away &&
+                    g.actor(a).pos==g.actor(b).pos) {
+                    CHECK(!"two residents on one tile");
+                    return;
+                }
+        }
+    }
+}
+
 static void onTheirOwn() {
     int met=0, grouped=0; long busyTicks=0, total=0;
     for (int seed=1; seed<=20; ++seed) {
@@ -989,6 +1013,7 @@ int main() {
     needs();
     mediation();
     onTopIndoors();
+    nobodyOnTop();
     pacing();
     onTheirOwn();
     roomEncounters();
