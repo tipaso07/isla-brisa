@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: [pulido de la 4.3](#pulido-43), con pruebas manuales pendientes en laptop.** Probar la 4.3 y su pulido junto a las listas de 4.2, 4.1 y los casos de la fase 4 antes de pasar a la 5. ESP32-S3 y mando físico pendientes.
+**Punto de corte: [convivencia 4.3](#convivencia-43), con pruebas manuales pendientes en laptop.** Probarla junto a las listas de 4.2, 4.1 y los casos de la fase 4 antes de pasar a la 5. ESP32-S3 y mando físico pendientes.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -16,7 +16,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
 | 4.1. Mover vecinos | Pulsación de 450 ms con barra de progreso, colocación segura y saludo por turnos en la isla y en interiores. | Confirmar en laptop que mantener el clic sobre un vecino caminando no abre la ficha. Repetir las pruebas de cámara, colisiones y F5. |
 | 4.2. Conversaciones y paseos | Texto sobre quien habla; charlas por turnos según confianza, ánimo y carácter; paseos juntos; un tercero que saluda, se presenta o se suma. Reglas en C++, guardado v13. | Validación manual en laptop. Ver límites en la sección 4.2. |
-| 4.3. Cámara y convivencia | Cámara de grupo, salida con el vecino en brazos, hasta cuatro participantes y conversaciones más largas con paseos. Guardado v14. | Validación manual en laptop. |
+| 4.3. Cámara y convivencia | Cámara de grupo, hasta cuatro participantes, soltar encima de otro, charlas por temas, paseos y mediación de peleas. Guardado v15. | Validación manual en laptop. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 | 6 a 9 | Solo planificadas: ubicaciones, actividades, día y noche, y diálogos. | Ver [fases siguientes](#fases-6-9). |
 
@@ -291,6 +291,32 @@ La regla es la misma si se acerca solo o si lo coloca el jugador. Primero compru
 **Probado automáticamente:** las 4 suites nativas (incluye dos, tres y cuatro vecinos, llegada a mitad de charla y en pleno paseo, soltar un tercero junto a una pareja, levantar a otro sin interrumpirla y recarga en cada paso), 82 pruebas web y 2 de Python. En navegador se observaron encuentros de dos sin intervenir y el texto sobre quien habla.
 
 **Por comprobar en la laptop:** grupos de tres y cuatro, paseos largos, ritmo y repetición de frases, mantener alzado a un vecino junto a una charla, cámara y diagrama al entrar y salir participantes.
+
+<a id="convivencia-43"></a>
+### Convivencia 4.3: lo corregido tras jugar (2 de enero de 2027)
+
+**Causas encontradas**
+
+- El vecino alzado y la mira se pintaban con la escala que dejaban los textos y los «!», así que salían agrandados o fuera de pantalla.
+- Reunir a dos que ya se habían visto hacía menos de 2 minutos daba solo saludo y respuesta.
+- El hambre moderada cortaba la charla, y «Me voy, tengo hambre» se volvía a insertar sin que el vecino llegara a irse.
+
+**Implementado**
+
+- Soltar encima de otro: el de abajo se aparta un paso y conversan; si no cabe, el alzado queda al lado; si no hay sitio, se cancela. La mira muestra un globito.
+- Tipos de encuentro en C++: espontáneo, cercano, encima y mediación, con distinta probabilidad de quedarse en saludo.
+- Charla por temas (inicio, respuesta, opinión, reacción y pausas), 10 temas provisionales. Charla de unos 20 a 45 s, entre amigos 30 a 60 s y con paseo 45 a 90 s o algo más (`Game::Pacing`).
+- Solo el hambre crítica (90 o más) o la hora de dormir interrumpen.
+- Mediación: aceptar en «Escuchar» registra la promesa. Al reunirlos hablan y el resultado es reconciliación, «necesito tiempo», «no estoy listo» o fracaso. Reintento a los 3 minutos aprox.; tras 3 fallos hay que volver a escuchar.
+- Guardado v15; lee desde v6.
+
+**Medido** (600 reuniones hechas por el jugador, mismo escenario): solo saludo 55 % → 15 %, duración media 22 → 45 s, con paseo 12 % → 26 %, salida por hambre 3 % → 0 %.
+
+**Sin cambios a propósito:** dos peleados sin mediación conservan la tregua al azar de una vez al día. El saludo de visita anfitrión e invitado sigue como en la fase 4.
+
+**Probar en la laptop:** alzar a uno mientras otros hablan (con distintos zooms); soltar encima en la isla, dentro de casa, junto a agua, puertas y muebles; un tercero y un cuarto, también en un paseo; una mediación completa con F5 después de aceptar; ritmo y repetición de frases.
+
+**No observado en navegador:** interiores, mediación y grupos de tres o cuatro (cubiertos solo por pruebas automáticas).
 
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 

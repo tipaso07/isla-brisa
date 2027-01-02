@@ -15,7 +15,7 @@ Iteraciones de una semana que terminan en algo jugable. Una rama por función y 
 
 ## Fases siguientes
 
-Antes de la 5 se está puliendo la 4.3 (ver `Prompt-para-Claude.md`). De la 5 en adelante no hay nada nuevo implementado.
+Antes de la 5 está la convivencia de la 4.3 (soltar encima, charlas por temas, mediación), pendiente de prueba manual: ver `Prompt-para-Claude.md`. De la 5 en adelante no hay nada nuevo implementado.
 
 | Fase | Contenido |
 |---|---|
