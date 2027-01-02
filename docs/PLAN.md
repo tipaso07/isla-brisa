@@ -13,6 +13,20 @@ Después del 14: mando BLE, emulador y conexión con proyectos.
 ## Metodología
 Iteraciones de una semana que terminan en algo jugable. Una rama por función y pruebas para las reglas.
 
+## Fases siguientes
+
+Antes de la 5 se está puliendo la 4.3 (ver `Prompt-para-Claude.md`). De la 5 en adelante no hay nada nuevo implementado.
+
+| Fase | Contenido |
+|---|---|
+| 5 | Fuente de los Deseos, tienda, progreso y recompensas |
+| 6 | Más ubicaciones e interiores con LimeZu (auditar sprites antes): establecimientos, canchas, mobiliario y recreación |
+| 7 | Puntos de interacción reutilizables y actividades individuales o grupales, con cupo, reserva, animación, duración y condiciones |
+| 8 | Día y noche en hora peruana, iluminación, horarios, descanso, cumpleaños y eventos |
+| 9 | Diálogos personalizados y contextuales, después de las fases 6 y 7 |
+
+El resto de pendientes de este documento se mantiene. ESP32-S3 y mando físico: pendientes hasta tener el hardware.
+
 ## Cumpleaños y calendario
 
 **Base implementada · guardado 10.** Cada vecino guarda su fecha de nacimiento, no una edad fija. El núcleo calcula los años cumplidos según el día local del dispositivo. El reloj rápido de la isla no lo envejece. Los vecinos nacidos el 29 de febrero cumplen el 1 de marzo en años no bisiestos. La galería muestra la edad y el cumpleaños; Datos permite editar la fecha y ver la edad calculada. Las partidas v9 reciben un 1 de enero provisional según la edad guardada. Las v6–8 y los códigos IB2, que no incluían la fecha, parten de 20 años. Se puede corregir desde Vecinos → Editar → Datos sin perder otras propiedades.

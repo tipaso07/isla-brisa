@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: [4.3, cámara y convivencia](#fase-43), con pruebas manuales pendientes en laptop.** Probar la 4.3 junto a las listas de 4.2, 4.1 y los casos de la fase 4 antes de pasar a la 5. ESP32-S3 y mando físico pendientes.
+**Punto de corte: [pulido de la 4.3](#pulido-43), con pruebas manuales pendientes en laptop.** Probar la 4.3 y su pulido junto a las listas de 4.2, 4.1 y los casos de la fase 4 antes de pasar a la 5. ESP32-S3 y mando físico pendientes.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -16,7 +16,9 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
 | 4.1. Mover vecinos | Pulsación de 450 ms con barra de progreso, colocación segura y saludo por turnos en la isla y en interiores. | Confirmar en laptop que mantener el clic sobre un vecino caminando no abre la ficha. Repetir las pruebas de cámara, colisiones y F5. |
 | 4.2. Conversaciones y paseos | Texto sobre quien habla; charlas por turnos según confianza, ánimo y carácter; paseos juntos; un tercero que saluda, se presenta o se suma. Reglas en C++, guardado v13. | Validación manual en laptop. Ver límites en la sección 4.2. |
+| 4.3. Cámara y convivencia | Cámara de grupo, salida con el vecino en brazos, hasta cuatro participantes y conversaciones más largas con paseos. Guardado v14. | Validación manual en laptop. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
+| 6 a 9 | Solo planificadas: ubicaciones, actividades, día y noche, y diálogos. | Ver [fases siguientes](#fases-6-9). |
 
 ### Fase 3: estado de las tres tareas finales
 
@@ -275,6 +277,21 @@ La regla es la misma si se acerca solo o si lo coloca el jugador. Primero compru
 
 7. Futura ampliación: actividades con cupo propio, parentesco, bodas y más gestos. Ciclo de luz y descanso en hora peruana: **solo plan**, ver `docs/PLAN.md`.
 
+<a id="pulido-43"></a>
+### Pulido de la 4.3: conversaciones que continúan
+
+**Implementado (2 de enero de 2027), pendiente de prueba manual.** Sustituye el ritmo de 3 a 5 turnos propuesto en la 4.2b.
+
+- Los turnos se generan uno a uno. Quien llega saluda después de la frase en curso y no se borra ningún turno pendiente. Si la despedida ya empezó, solo saluda.
+- Los vecinos se juntan solos, sin que el jugador los arrastre y aunque no los mire. Alternan quién toma la iniciativa.
+- Duración en pasos de 700 ms, configurable con `Game::setPacing()`: charla de 21 a 50 (15 a 35 s), encuentro con paseo de 57 a 129 (40 a 90 s) y bloques de charla de 12 a 24 entre paseos. Depende de confianza, carácter y ánimo. Desconocidos, peleas y hambre acortan.
+- Pueden caminar, volver a conversar y seguir. En grupos, normalmente se va primero quien tiene menos apego y los demás continúan.
+- Guardado v14. Lee desde la v6; conserva los encuentros en curso de la v13.
+
+**Probado automáticamente:** las 4 suites nativas (incluye dos, tres y cuatro vecinos, llegada a mitad de charla y en pleno paseo, soltar un tercero junto a una pareja, levantar a otro sin interrumpirla y recarga en cada paso), 82 pruebas web y 2 de Python. En navegador se observaron encuentros de dos sin intervenir y el texto sobre quien habla.
+
+**Por comprobar en la laptop:** grupos de tres y cuatro, paseos largos, ritmo y repetición de frases, mantener alzado a un vecino junto a una charla, cámara y diagrama al entrar y salir participantes.
+
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 
 Quiero que construir sea una consecuencia de cuidar a los vecinos. Por ejemplo: ayudo a uno, sube el nivel de la isla, voy a la fuente, elijo un regalo, lo coloco y más tarde veo a dos vecinos usándolo. No conviertas observar en una obligación de abrir menús. No fijes una segunda barra de progreso en pantalla.
@@ -284,6 +301,16 @@ Quiero que construir sea una consecuencia de cuidar a los vecinos. Por ejemplo: 
 3. **Tienda del pueblo.** La tienda ya alimenta a los vecinos. Conserva ese comportamiento y permite al jugador consultar y desbloquear artículos distintos de lo que da el nivel de forma automática. Propongo una primera versión pequeña: vales ganados por ayudar a un vecino, no por abrir una ficha o repetir un diálogo. Si ya hay una moneda funcional, reutilízala. Define y documenta el coste y la forma de ganar el primer vale. No gastes XP del nivel ni añadas pagos reales. Muestra coste y saldo antes de confirmar, evita doble cobro y no vendas un desbloqueo permanente ya obtenido.
 4. **Una sola regla de disponibilidad.** Un elemento puede habilitarse por nivel, tienda O regalo. Las reglas de seguridad del mapa siguen siendo obligatorias. Diferencia diseño permanente y existencias si hay artículos de una unidad. El editor debe actualizarse en el acto sin cerrar el juego. Para que se pueda probar, usa al menos una variante decorativa nueva en la tienda y otras en la fuente, con gráficos comprobados. No añadas edificios sin función solo para completar el catálogo.
 5. **Guardado de partidas nuevas.** Versiona el formato cuando corresponda. Persiste nivel, ampliaciones, premios pendientes y cobrados por nivel, opciones, saldo, desbloqueos, estado de la plaza, ediciones e identidad del vecino principal. Guarda la entrega y el consumo del premio juntos. Evita cobrar dos veces al recargar. Si una partida de prueba anterior no es compatible, ofrece iniciar otra con confirmación en vez de implementar una migración completa.
+
+<a id="fases-6-9"></a>
+## Fases 6 a 9 (solo planificadas, no implementar todavía)
+
+- **6. Más ubicaciones.** Catálogo de exteriores e interiores: establecimientos, canchas deportivas, mobiliario, espacios recreativos y lo que permitan Modern Exteriors e Interiors de LimeZu. Auditar los sprites antes de fijar el catálogo.
+- **7. Actividades según el entorno.** Sistema reutilizable de puntos de interacción ligados a objetos y ubicaciones: posiciones accesibles, capacidad, reservas, animaciones, duración y condiciones. Actividades individuales y grupales (sentarse, deporte, descanso, visitar establecimientos, observar el mar), cada una con su límite de participantes.
+- **8. Día y noche.** Hora peruana, iluminación, horarios, descanso, cumpleaños y eventos. Se conservan las especificaciones de `docs/PLAN.md`.
+- **9. Diálogos.** Personalizados según nombre del jugador, personalidad, relaciones, recuerdos, ánimo, ubicación y actividad. Se conservan los requisitos ya escritos. Va después de las fases 6 y 7.
+
+Las pruebas en ESP32-S3 y con el mando físico siguen pendientes hasta tener el hardware.
 
 ## Cómo validar y qué entregarme
 
