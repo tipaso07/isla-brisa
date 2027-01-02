@@ -421,6 +421,7 @@ static void arrangedMeetings() {
 
 namespace isla {
 struct GameTestAccess {
+    static void enter(Game& g, int id, int room) { g.walkers_[id].actor.inside = room; }
     static void fed(Game& g, int id, int hunger) { g.town_.people_[id].hunger = hunger; }
     static void know(Game& g, int a, int b, int friendship) {
         g.town_.pair(a,b).met = true;
@@ -817,6 +818,33 @@ static void pacing() {
 }
 
 // Nobody touches anything: they still find each other.
+static void onTopIndoors() {
+    Game g=gathering(5);
+    int house=-1;
+    for (const auto& o : g.map().objects()) if (o.kind==Kind::House) { house=o.id; break; }
+    Access::enter(g,0,house); Access::enter(g,1,house);
+    const std::string open(Game::kRoomCols*Game::kRoomRows,'1');
+    // Free floor, against each wall and in a corner.
+    for (const Point at : {Point{160,160}, Point{0,160}, Point{448,160}, Point{0,0}, Point{448,288}}) {
+        g.roomFloor(house,open); g.roomBody(1,at);
+        CHECK(g.lift(0) && g.dropKind(0,at)==2);
+        CHECK(g.drop(0,at,true));
+        const auto* e=g.encounter(0);
+        CHECK(e && e->member(1));
+        const Point a=e->member(0)->seat, b=e->member(1)->seat;
+        CHECK(a==at && (std::abs(a.x-b.x)>=32 || std::abs(a.y-b.y)>=32));
+        CHECK(b.x>=0 && b.y>=0 && b.x<=448 && b.y<=288);
+        while (g.encounter(0)) g.tick();
+        Access::enter(g,0,house); Access::enter(g,1,house);
+    }
+    // No room to step aside anywhere: nothing is placed on top of them.
+    std::string narrow(Game::kRoomCols*Game::kRoomRows,'0');
+    narrow[20*Game::kRoomCols+20]='1';
+    g.roomFloor(house,narrow); g.roomBody(1,{160,160});
+    CHECK(g.lift(0) && g.dropKind(0,{160,160})==0);
+    CHECK(!g.drop(0,{160,160},true) && !g.encounter(0));
+}
+
 static void onTheirOwn() {
     int met=0, grouped=0; long busyTicks=0, total=0;
     for (int seed=1; seed<=20; ++seed) {
@@ -960,6 +988,7 @@ int main() {
     onTop();
     needs();
     mediation();
+    onTopIndoors();
     pacing();
     onTheirOwn();
     roomEncounters();
