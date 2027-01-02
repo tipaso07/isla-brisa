@@ -595,6 +595,20 @@ static void narrowPath() {
     CHECK(walked>10);
 }
 
+static void pressed() {
+    Game g(12);
+    g.addCharacter({"Nina"}); g.addCharacter({"Mateo"});
+    for (int n=0;n<5;++n) g.tick();
+    if (g.actor(0).inside!=kNoObject) return;
+    const Point at=g.actor(0).pos;
+    g.hold(0);
+    for (int n=0;n<40;++n) { g.tick(); CHECK(g.actor(0).pos==at && g.actor(0).inside==kNoObject); }
+    g.hold(-1);
+    bool moved=false;
+    for (int n=0;n<80;++n) { g.tick(); moved = moved || !(g.actor(0).pos==at); }
+    CHECK(moved);
+}
+
 static void placement() {
     Game g(31);
     g.addCharacter({"Nina"}); g.addCharacter({"Mateo"});
@@ -669,6 +683,7 @@ int main() {
     peacefulIntroductions();
     fourthGuest();
     placement();
+    pressed();
     indoorPlacement();
     arrangedMeetings();
     thirdNeighbour();

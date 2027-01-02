@@ -795,6 +795,7 @@ void Game::settleScript(Encounter& e) {
 }
 
 void Game::encounterTick(Encounter& e) {
+    if (held_ >= 0 && e.member(held_)) return; // the others wait too
     const int room = actor(e.members[0].id).inside;
     for (const Member m : std::vector<Member>(e.members))
         if (!available(m.id) || actor(m.id).inside != room) removeMember(e, m.id);
@@ -855,7 +856,7 @@ void Game::conversations() {
 }
 
 void Game::move(int id) {
-    if (lifted_ == id || encounter(id)) return;
+    if (lifted_ == id || held_ == id || encounter(id)) return;
     Walker& w = walkers_[id];
     if (town_.character(id).away) return;
     if (w.actor.inside != kNoObject) {
@@ -1091,6 +1092,7 @@ bool Game::load(const std::string& data) {
     Reader in(data);
     Game next = *this;
     next.lifted_ = -1;
+    next.held_ = -1;
     next.encounters_.clear();
     next.memory_.clear();
     const int version = static_cast<int>(in.get(6, 13));

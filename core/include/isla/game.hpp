@@ -33,6 +33,8 @@ public:
     // Never release the hand, even for one simulation step.
     bool carryOutside(int id);
     int lifted() const { return lifted_; }
+    // The player is pressing on someone: they wait in place (transient, never saved).
+    void hold(int id) { held_ = id; }
     int restoredCell() const { return restoredCell_; }
     void clearBodies() { bodies_.clear(); }
     bool canDrop(int id, Point to) const;
@@ -169,6 +171,7 @@ private:
     int restoredCell_ = -1;
 
     int lifted_ = -1, liftRoom_ = kNoObject;
+    int held_ = -1;
     int floorRoom_ = kNoObject;
     std::string floor_;
     std::vector<Body> bodies_;

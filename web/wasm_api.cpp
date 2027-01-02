@@ -78,6 +78,7 @@ API(isla_restored_cell) int isla_restored_cell() { return game->restoredCell(); 
 API(isla_room_body) void isla_room_body(int id, int x, int y) { game->roomBody(id,{x,y}); }
 API(isla_lift) int isla_lift(int id) { return game->lift(id); }
 API(isla_carry_out) int isla_carry_out(int id) { return game->carryOutside(id); }
+API(isla_hold) void isla_hold(int id) { game->hold(id); }
 API(isla_lifted) int isla_lifted() { return game->lifted(); }
 API(isla_can_drop) int isla_can_drop(int id, int x, int y) { return game->canDrop(id,{x,y}); }
 API(isla_drop) int isla_drop(int id, int x, int y, int commit) { return game->drop(id,{x,y},commit!=0); }

@@ -564,6 +564,7 @@ function stepRoom(room,kind,people,dt) {
   for (const { p, i } of people) {
     if (lift?.up && lift.i===i) continue;
     let a = indoor.get(i);
+    if (lift && !lift.up && lift.i===i && a?.room===room) { a.moving=false; continue; }
     if (!a || a.room !== room) {
       // A group arriving in one tick shares a door, not the same sprite position.
       // After a reload mid-response the simulation has already seated them.
@@ -776,7 +777,7 @@ function placeSpeech(who, w, h, avoid) {
 function controlRects() {
   const c = $('c').getBoundingClientRect?.();
   if (!c?.width) return [];
-  return ['hud', 'menu', 'tools', 'list', 'plan', 'alert', 'exitRoom'].flatMap(id => {
+  return ['hud', 'menu', 'tools', 'list', 'plan', 'exitRoom'].flatMap(id => {
     const el = $(id), r = !el.hidden && el.getBoundingClientRect?.();
     if (!r?.width || r.width > c.width / 2) return [];
     const k = 480 / c.width, j = 320 / c.height;
@@ -810,6 +811,7 @@ function drawSpeech(scale) {
   ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
   const avoid = controlRects();
   if (panelGroup.length>=2) avoid.push({l:354,t:4,r:475,b:panelGroup.length===2?49:103});
+  for (const b of badges) avoid.push({ l: b.x - 5, r: b.x + 5, t: b.y - 13, b: b.y });
   // Never over anybody's face.
   for (const v of visiblePeople)
     avoid.push({ l: (v.x + 7) * scale, r: (v.x + 25) * scale,
@@ -886,6 +888,7 @@ function drawRoom(house) {
   });
   // Drawn after everyone, so nobody stands on top of the words.
   visible.forEach(({ p, i }) => { const a = indoor.get(i); if (a.line) speakAt(a.line, p, Math.round(a.x), Math.round(a.y), 1); });
+  drawBadges(1);
   drawSpeech(1);
 }
 // Use the frame that was actually painted, including z-order. Coordinates are
@@ -1017,8 +1020,8 @@ function groupLayout(ids) {
   }
   return {spots,edges};
 }
-// Short two-headed pixel arrows. A dotted thread means not acquainted yet.
-function linkArrow(from,to,kind) {
+// Plain pixel lines. A dotted one means not acquainted yet.
+function linkLine(from,to,kind) {
   const [x,y]=from, dx=to[0]-x,dy=to[1]-y;
   const steps=Math.max(Math.abs(dx),Math.abs(dy)), u=dx/steps,v=dy/steps;
   const dark='#132632',colour=LINK_COLOURS[kind];
@@ -1032,9 +1035,6 @@ function linkArrow(from,to,kind) {
       if(kind==='unknown' && (k-lo)%5>1) continue;
       mark(k,0,rim+(kind==='unknown'?0:1),paint);
     }
-    if(kind!=='unknown') for(let d=0;d<5;d++)for(const side of [-1,1]){
-      mark(lo+d,d*side,rim,paint);mark(hi-d,d*side,rim,paint);
-    }
   }
 }
 function socialOverlay() {
@@ -1047,7 +1047,7 @@ function socialOverlay() {
   rect(l+3,t,w-6,1,'#b4e4d9');
   for(const edge of edges) {
     const a=spots[edge.i], b=spots[edge.j];
-    linkArrow([l+a[0],t+a[1]],[l+b[0],t+b[1]],edge.kind);
+    linkLine([l+a[0],t+a[1]],[l+b[0],t+b[1]],edge.kind);
   }
   ctx.font='bold 10px Isla, monospace';ctx.textAlign='center';ctx.textBaseline='alphabetic';
   const speaker=state.people[watch.id].encounter?.speaker;
@@ -1102,8 +1102,22 @@ function drawScene() {
         const y = (p.y - cam.y) * T - Math.round(22 * Math.max(0, t - 0.23) / 0.55);
         return { y: p.y + 1, paint: () => sprite(p, x, y, 'up', t > 0.23) };
       }
-      const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
-      const striding = t < 1 && (m.fromX !== p.x || m.fromY !== p.y);
+      // While pressed they stay exactly where the finger found them, then
+      // finish the interrupted step instead of jumping to its end.
+      const now = pausedAt ?? performance.now();
+      const k = m.since === undefined ? t : Math.max(0, Math.min(1, (now - m.since) / 200));
+      let x = m.fromX + (p.x - m.fromX) * k, y = m.fromY + (p.y - m.fromY) * k;
+      const held = lift && !lift.up && lift.i === i;
+      if (held) {
+        m.still ??= { x, y };
+        ({ x, y } = m.still);
+      } else if (m.still) {
+        ({ x: m.fromX, y: m.fromY } = m.still);
+        ({ x, y } = m.still);
+        m.since = now;
+        delete m.still;
+      }
+      const striding = !held && k < 1 && (m.fromX !== p.x || m.fromY !== p.y);
       const facing = p.encounter && !striding ? talkFacing(i,id=>state.people[id]) : m.facing;
       const line = p.encounter ? encounterText(i) : '';
       const nod = p.encounter ? talkNod(i, (pausedAt ?? performance.now()) - tickedAt) : 0;
@@ -1116,6 +1130,7 @@ function drawScene() {
     .sort((a, b) => a.y - b.y).forEach(thing => thing.paint());
   if (mode === 'mirar') balloons().forEach(b => bubble(b.x, b.y, b.p));
   if (origin || plan) drawPlan();
+  drawBadges(zoom / 2);
   drawSpeech(zoom / 2);
 }
 
@@ -1175,10 +1190,11 @@ function canvasOf(size) {
   pen.imageSmoothingEnabled = false;
   return [c, pen];
 }
-function drawFace(parent, p) {
+function drawFace(parent, p, needsHelp = false) {
   parent.textContent = '';
   const [face, pen] = canvasOf(32);
   portrait(pen,p,0,0,32);
+  if (needsHelp) exclaim(pen, 26, 14);
   parent.append(face);
 }
 // A small picture of a material, with plain shapes when there is no sprite.
@@ -1231,7 +1247,7 @@ function toolIcon(name) {
   return c;
 }
 function list() {
-  const key = JSON.stringify([tray, category, mode, item, selected, state.level, state.people.map(p => [p.name,p.look,p.face,p.group,p.outfit])]);
+  const key = JSON.stringify([tray, category, mode, item, selected, state.level, [...needers()], state.people.map(p => [p.name,p.look,p.face,p.group,p.outfit])]);
   if (key === listShown) return;
   listShown = key;
   const who = $('who'), row = $('list');
@@ -1244,10 +1260,12 @@ function list() {
   row.textContent = ''; row.hidden = !tray;
   row.className = tray || '';
   if (tray === 'people') entry('Editar vecinos', editIcon(), () => { openEditor(); }, false, 'Editar');
+  const waiting = needers();
   if (tray === 'people') state.people.forEach((p, i) => {
     const holder = document.createElement('b');
-    drawFace(holder, p);
-    entry(p.name, holder, () => { goTo(i); show(false); renderView(); }, false, p.name);
+    drawFace(holder, p, waiting.has(i));
+    entry(waiting.has(i) ? p.name + ' te necesita' : p.name, holder,
+      () => { goTo(i); show(false); renderView(); }, false, p.name);
   });
   if (tray !== 'edit') return;
   const unlocked = ITEMS.map((it, i) => ({ it, i })).filter(e => e.it[1] <= state.level);
@@ -1586,11 +1604,44 @@ const heard = new Set();
 const issueKey=x=>Math.floor(state.hour/24)+':'+x.a+':'+x.b;
 const companyKey=i=>Math.floor(state.hour/24)+':alone:'+i;
 const lonely=(p,i)=>p.worried || (p.happiness<40 && !heard.has(companyKey(i)));
-const needsYou = () => {
-  const pair = state.pairs.find(x => (x.fight && !heard.has(issueKey(x))) || x.confess >= 0 || x.breakup);
-  if (pair) return pair.confess >= 0 ? pair.confess : pair.a;
-  return state.people.findIndex((p,i) => !p.away && lonely(p,i));
-};
+// Everybody waiting for the player, most pressing first.
+function needers() {
+  const who = new Set();
+  for (const x of state.pairs)
+    if ((x.fight && !heard.has(issueKey(x))) || x.confess >= 0 || x.breakup)
+      who.add(x.confess >= 0 ? x.confess : x.a);
+  state.people.forEach((p,i) => { if (lonely(p,i)) who.add(i); });
+  for (const i of who) if (!state.people[i] || state.people[i].away) who.delete(i);
+  return who;
+}
+const needsYou = () => needers().values().next().value ?? -1;
+// A pixel "!" whose bottom centre is at x, y.
+function exclaim(c, x, y) {
+  const box = (dx, dy, w, h, colour) => { c.fillStyle = colour; c.fillRect(x + dx, y + dy, w, h); };
+  box(-5, -13, 10, 13, '#253444');
+  box(-4, -12, 8, 11, '#ffd842');
+  box(-1, -11, 2, 6, '#a3262b');
+  box(-1, -4, 2, 2, '#a3262b');
+}
+// Same size at every zoom, over the head of whoever was just painted.
+const badges = [];
+function drawBadges(scale) {
+  badges.length = 0;
+  const who = needers();
+  if (!who.size || mode !== 'mirar') return;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  for (const v of visiblePeople) {
+    if (!who.has(v.i)) continue;
+    const head = v.top + (v.bottom - v.top > T ? 10 : 3);
+    const x = Math.round((v.x + T / 2) * scale), y = Math.max(13, Math.round(head * scale) - 1);
+    if (x < 0 || x > 480 || (v.bottom * scale) < 0 || y > 320) continue;
+    badges.push({ i: v.i, x, y });
+  }
+  // Also on the portrait over the roof of whoever is indoors.
+  if (inside < 0) for (const b of balloons())
+    if (who.has(b.who)) badges.push({ i: b.who, x: Math.round((b.x + 24) * scale), y: Math.max(13, Math.round((b.y + 8) * scale)) });
+  for (const b of badges) exclaim(ctx, b.x, b.y);
+}
 // Rebuilt only when what it shows changes, so taps are not lost.
 // Compact pixel icons. All symbols use integer canvas coordinates; no emoji fonts.
 function pixels(c, grid, colours, top=0) {
@@ -1753,9 +1804,11 @@ function panel() {
     tickedAt += elapsed; drawnAt += elapsed;
     pausedAt = null;
   }
-  if (cardFor !== selected) { cardFor = selected; switchPage(); }
-  const urgent = open || mode !== 'mirar' || editing ? -1 : needsYou();
-  const key = JSON.stringify([open, selected, urgent, page, p && [
+  if (cardFor !== selected) {
+    cardFor = selected;
+    switchPage(open && needers().has(selected) ? 'Aviso' : '');
+  }
+  const key = JSON.stringify([open, selected, page, p && [
     p.favorites, p.closest, p.tasted, p.hunger, p.happiness, p.snacks, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
   ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.face, x.outfit, x.away > 0])]);
   if (key === shown) return;
@@ -1763,8 +1816,6 @@ function panel() {
   $('card').hidden = !open;
   $('game').className = open ? 'inVisit' : '';
   $('cardClose').setAttribute('aria-label', page ? 'Volver al vecino' : inside >= 0 ? 'Volver al interior' : 'Volver a la isla');
-  $('alert').hidden = urgent < 0;
-  if (urgent >= 0) $('alert').textContent = `! ${state.people[urgent].name} te necesita`;
   $('choices').textContent = '';
   if (!open) { backdrop = ''; return; }
   if (!iconsReady) { visitIcons(); iconsReady = true; }
@@ -1879,7 +1930,8 @@ function eventButtons(p, act) {
   const clash=state.pairs.find(x=>x.fight && (x.a===selected || x.b===selected));
   if (clash ? !clash.breakup && !heard.has(issueKey(clash)) : lonely(p,selected)) {
     const other=clash && state.people[clash.a===selected ? clash.b : clash.a];
-    $('thought').textContent=other
+    // A worried neighbour keeps saying so; only loneliness asks for company.
+    if (other || !p.worried) $('thought').textContent=other
       ? 'Discutí con '+other.name+'. ¿Crees que podríamos hablar?'
       : 'Me siento sin compañía. ¿Me presentas a alguien?';
     const answer=yes=>{
@@ -1912,7 +1964,6 @@ function eventButtons(p, act) {
   });
 }
 $('cardClose').onclick = backVisit;
-$('alert').onclick = () => { const who = needsYou(); if (who >= 0) { show(false); goTo(who); renderView(); switchPage('Aviso'); renderView(); } };
 
 // A preview is UI state. Only confirming an accepted transaction saves the game.
 let origin = null, plan = null;
@@ -2375,7 +2426,7 @@ function zone() {
   if (visiting()) return page ? '#choices,#social,#cardClose' :
     state.people[selected].away ? '#cardClose' : '#giftBtn,#actionsBtn,#cardClose';
   if (plan || origin || (mapControl && mode !== 'mirar')) return '';
-  if (toolsOpen) return tray ? '#list' : '#tools,#hud,#alert';
+  if (toolsOpen) return tray ? '#list' : '#tools,#hud';
   return '';
 }
 function focusControl(el) {
@@ -2721,6 +2772,7 @@ function play(stored = null) {
   let ticks = 0;
   setInterval(() => {
     if (pausedAt !== null || plan || origin) return;
+    api.isla_hold?.(lift && !lift.up ? lift.i : -1);
     api.isla_tick();
     if (lift?.up && api.isla_lifted()!==lift.i) {
       // Night or an ended visit: never put them back in the old room.

@@ -720,7 +720,7 @@ test('el aviso de pelea se atiende desde su propia pantalla',()=>{
   const g=game(), el=g.elements;
   g.data.pairs=[{a:0,b:1,bond:0,fight:true,confess:-1,breakup:false}];
   g.run('refresh(); renderView()');
-  el.alert.onclick();
+  g.run('selected=0;renderView()');
   assert.equal(g.run('page'),'Aviso');
   assert.equal(el.social.children.length,2);
   assert.match(el.social.children[0].text,/No creo/);
@@ -1224,10 +1224,43 @@ test('el tapete exige una espera seguida y conserva la captura al cambiar de esc
 
 test('la soledad solo pide compañía, no fuerza un vínculo y admite decir que no',()=>{
   const g=game();g.people[0].happiness=25;
-  g.run('refresh();renderView()');g.elements.alert.onclick();
+  g.run('refresh();selected=0;renderView()');
   assert.equal(g.elements.social.children.length,2);
   g.elements.social.children[0].onclick();
   assert.equal(g.run('needsYou()'),-1);
   assert.equal(g.data.pairs.length,0);
   assert.match(g.elements.reply.textContent,/tiempo/);
+});
+
+test('mientras se mantiene presionado, el vecino no avanza; al soltar termina su paso',()=>{
+  const g=lifting();
+  g.run('const holds=[];api.isla_hold=i=>holds.push(i)');
+  const seen=()=>g.run('visiblePeople.find(v=>v.i===0).x');
+  g.event('down',g.x,g.y);
+  const start=seen();
+  g.frame(900);g.frame(1100);
+  assert.equal(seen(),start);
+  g.run('cancelLift()');g.frame(1101);
+  assert.ok(Math.abs(seen()-start)<1,'no salta al soltar');
+  g.frame(1400);
+  assert.equal(seen(),g.run('state.people[0].x*32'));
+});
+
+test('el reloj avisa al núcleo a quién se está presionando',()=>{
+  const g=game();g.frame(700);
+  g.run(`const holds=[];api.isla_hold=i=>holds.push(i);api.isla_tick=()=>{};play();
+    lift={i:0,up:false,source:'pointer',room:-1,p:{x:0,y:0},at:1e9}`);
+  g.tick();
+  g.run('lift=null');g.tick();
+  assert.equal(g.run('holds.join()'),'0,-1');
+});
+
+test('el signo de exclamación va sobre quien te necesita y en su retrato, sin aviso arriba',()=>{
+  const g=game();g.people[1].worried=1;g.run('refresh()');g.frame(800);
+  assert.equal(g.run('badges.map(b=>b.i).join()'),'1');
+  g.run("show(true,'people');renderView()");
+  assert.ok(g.elements.list.children.some(b=>b.title==='Vecino 1 te necesita'));
+  g.run('show(false);selected=1;renderView()');
+  assert.equal(g.run('page'),'Aviso');
+  assert.equal(g.elements.social.children.length,2);
 });
