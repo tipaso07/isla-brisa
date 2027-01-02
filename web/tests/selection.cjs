@@ -31,6 +31,7 @@ function game() {
     performance: {now: () => now}, Option: class {}, apiMock: {
       isla_age:birth=>Math.floor((20270101-birth)/10000),
       isla_state: () => { reads++; return JSON.stringify(data); },
+      calm:i=>{people[i].worried=0;},
       isla_preview: () => 0, isla_save: () => 'save-data'
     },
     localStorage: {setItem: (key, value) => { writes++; saved = JSON.parse(value); }}
@@ -1255,12 +1256,52 @@ test('el reloj avisa al núcleo a quién se está presionando',()=>{
   assert.equal(g.run('holds.join()'),'0,-1');
 });
 
-test('el signo de exclamación va sobre quien te necesita y en su retrato, sin aviso arriba',()=>{
+test('el signo de exclamación va sobre el vecino y en la lista, no sobre la casa',()=>{
   const g=game();g.people[1].worried=1;g.run('refresh()');g.frame(800);
   assert.equal(g.run('badges.map(b=>b.i).join()'),'1');
+  g.data.objects=[[17,2,6,5]];g.people[1].inside=17;
+  g.run('refresh();zoom=3;cam.y=1');g.frame(1600);
+  assert.equal(g.run('balloons().length'),1); // The portrait is still there.
+  assert.equal(g.run('badges.length'),0);
+  g.run('inside=17;renderView()');g.frame(2200);
+  assert.equal(g.run('badges.map(b=>b.i).join()'),'1');
+  g.run('inside=-1;zoom=1;renderView()');
   g.run("show(true,'people');renderView()");
   assert.ok(g.elements.list.children.some(b=>b.title==='Vecino 1 te necesita'));
   g.run('show(false);selected=1;renderView()');
   assert.equal(g.run('page'),'Aviso');
   assert.equal(g.elements.social.children.length,2);
+});
+
+test('una pelea escuchada no tapa «Algo me preocupa» al visitar su casa',()=>{
+  for (const answer of [0,1]) {
+    const g=game(), el=g.elements;
+    g.data.objects=[[17,2,6,5]];g.people[0].inside=17;g.people[0].worried=1;
+    g.data.pairs=[{a:0,b:1,fight:true,confess:-1,breakup:false}];
+    g.run('refresh();heard.add(issueKey(state.pairs[0]));goTo(0);renderView()');
+    assert.equal(g.run('page'),'Aviso');
+    assert.match(el.thought.text,/me preocupa/);
+    assert.equal(el.social.children.length,2);
+    g.run('api.isla_worry=i=>{apiMock.calm(i);return 1}');
+    el.social.children[answer].onclick();
+    assert.equal(g.run('page'),'Respuesta');
+    assert.equal(g.run('needsYou()'),-1);
+    assert.match(el.thought.text,/Gracias|gracias/);
+    assert.equal(g.data.pairs[0].fight,true);
+    assert.equal(g.counts()[0],1);
+  }
+});
+
+test('una pelea atendida no oculta otra pendiente; un Aviso viejo ofrece una salida',()=>{
+  const g=game(), el=g.elements;
+  g.people.push({...g.people[1],name:'Alba',x:14});
+  g.data.pairs=[1,2].map(b=>({a:0,b,fight:true,confess:-1,breakup:false}));
+  g.run('refresh();heard.add(issueKey(state.pairs[0]));selected=0;renderView()');
+  assert.equal(el.social.children.length,2);
+  assert.match(el.thought.text,/Alba/);
+  g.data.pairs=[];g.run('refresh()');
+  assert.equal(el.social.children.length,2);
+  assert.doesNotMatch(el.thought.text,/Discutí|preocupa/);
+  el.social.children[0].onclick();
+  assert.equal(g.run('page'),'Acciones');
 });

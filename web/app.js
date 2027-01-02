@@ -1603,15 +1603,37 @@ const level = (value, words) => words[value < 35 ? 0 : value < 65 ? 1 : 2];
 const heard = new Set();
 const issueKey=x=>Math.floor(state.hour/24)+':'+x.a+':'+x.b;
 const companyKey=i=>Math.floor(state.hour/24)+':alone:'+i;
-const lonely=(p,i)=>p.worried || (p.happiness<40 && !heard.has(companyKey(i)));
-// Everybody waiting for the player, most pressing first.
+// Only advertise requests that can be answered. A fight heard today is
+// still a fight in the simulation, but cannot hide the next request.
+function pendingPair(x) {
+  const here=i=>state.people[i] && !state.people[i].away;
+  if (!here(x.a) || !here(x.b)) return null;
+  if (x.confess===x.a || x.confess===x.b) return {kind:'confession', who:x.confess, pair:x};
+  if (x.breakup) return {kind:'breakup', who:x.a, pair:x};
+  if (x.fight && !heard.has(issueKey(x))) return {kind:'fight', who:x.a, pair:x};
+  return null;
+}
+function personalNotice(p,i) {
+  if (!p || p.away) return null;
+  if (p.worried) return {kind:'worry', who:i};
+  if (p.happiness<40 && !heard.has(companyKey(i))) return {kind:'company', who:i};
+  return null;
+}
+function noticeFor(i) {
+  for (const x of state.pairs) {
+    if (x.a!==i && x.b!==i) continue;
+    const next=pendingPair(x);
+    if (next && (next.who===i || next.kind==='fight')) return next;
+  }
+  return personalNotice(state.people[i],i);
+}
 function needers() {
   const who = new Set();
-  for (const x of state.pairs)
-    if ((x.fight && !heard.has(issueKey(x))) || x.confess >= 0 || x.breakup)
-      who.add(x.confess >= 0 ? x.confess : x.a);
-  state.people.forEach((p,i) => { if (lonely(p,i)) who.add(i); });
-  for (const i of who) if (!state.people[i] || state.people[i].away) who.delete(i);
+  for (const x of state.pairs) {
+    const next=pendingPair(x);
+    if (next) who.add(next.who);
+  }
+  state.people.forEach((p,i) => { if (personalNotice(p,i)) who.add(i); });
   return who;
 }
 const needsYou = () => needers().values().next().value ?? -1;
@@ -1637,9 +1659,7 @@ function drawBadges(scale) {
     if (x < 0 || x > 480 || (v.bottom * scale) < 0 || y > 320) continue;
     badges.push({ i: v.i, x, y });
   }
-  // Also on the portrait over the roof of whoever is indoors.
-  if (inside < 0) for (const b of balloons())
-    if (who.has(b.who)) badges.push({ i: b.who, x: Math.round((b.x + 24) * scale), y: Math.max(13, Math.round((b.y + 8) * scale)) });
+  // Roof portraits identify occupants, not requests for help.
   for (const b of badges) exclaim(ctx, b.x, b.y);
 }
 // Rebuilt only when what it shows changes, so taps are not lost.
@@ -1807,8 +1827,10 @@ function panel() {
   if (cardFor !== selected) {
     cardFor = selected;
     switchPage(open && needers().has(selected) ? 'Aviso' : '');
+    // Decide only when entering: going back must not reopen the same alert.
   }
-  const key = JSON.stringify([open, selected, page, p && [
+  const notice=page==='Aviso' ? noticeFor(selected) : null;
+  const key = JSON.stringify([open, selected, page, notice, p && [
     p.favorites, p.closest, p.tasted, p.hunger, p.happiness, p.snacks, p.group, p.outfit, p.wardrobe, thought(p), p.worried, p.away
   ], state.pantry, state.gifts, state.pairs, state.recipes, state.people.map(x => [x.name, x.look, x.face, x.outfit, x.away > 0])]);
   if (key === shown) return;
@@ -1884,7 +1906,7 @@ function panel() {
   const newClothes = () => WARDROBE.slice(1).forEach((name, id) => {
     if (!(p.wardrobe & (1 << (id + 1)))) give(id, name, name + ' ya está en Vestimenta.', outfitIcon(id + 1));
   });
-  if (page === 'Aviso') return eventButtons(p, act);
+  if (page === 'Aviso') return eventButtons(p, notice, act);
   if (page === 'Acciones') {
     option('Comida', () => switchPage('Comida'));
     option('Vestimenta', () => switchPage('Vestimenta'));
@@ -1926,42 +1948,51 @@ function panel() {
 }
 // Worries and quarrels are answered only when a neighbour asks for help.
 // The player can offer company, not choose a friend or clear a quarrel.
-function eventButtons(p, act) {
-  const clash=state.pairs.find(x=>x.fight && (x.a===selected || x.b===selected));
-  if (clash ? !clash.breakup && !heard.has(issueKey(clash)) : lonely(p,selected)) {
-    const other=clash && state.people[clash.a===selected ? clash.b : clash.a];
-    // A worried neighbour keeps saying so; only loneliness asks for company.
-    if (other || !p.worried) $('thought').textContent=other
-      ? 'Discutí con '+other.name+'. ¿Crees que podríamos hablar?'
-      : 'Me siento sin compañía. ¿Me presentas a alguien?';
-    const answer=yes=>{
-      const id=selected;
-      heard.add(clash ? issueKey(clash) : companyKey(id));
-      if (p.worried && !other) {
+function eventButtons(p, notice, act) {
+  const id=selected;
+  const ask=text=>{ $('thought').textContent=text; $('thought').hidden=false; };
+  // A notice may have expired when returning to the card. Don't offer
+  // a relationship action for a request the simulation no longer has.
+  if (!notice) {
+    ask('Ya me siento mejor. Gracias por venir.');
+    act('¿Qué te apetece hacer?',()=>switchPage('Acciones'),true);
+    act('Hasta luego.',closeVisit,true);
+    return;
+  }
+  const {kind, pair}=notice;
+  const other=pair && (pair.a===id ? pair.b : pair.a);
+  if (kind==='confession') {
+    ask('Me gusta '+state.people[other].name+'. ¿Le cuento cómo me siento?');
+    act('Cuéntale cómo te sientes.',()=>api.isla_confession(id,other,1));
+    act('Mejor espera un poco.',()=>api.isla_confession(id,other,0));
+    return;
+  }
+  if (kind==='breakup') {
+    ask('No sé si seguir con '+state.people[other].name+'. ¿Qué opinas?');
+    act('¿Y si hablan un rato?',()=>api.isla_breakup(pair.a,pair.b,1));
+    act('Tómate tu tiempo.',()=>api.isla_breakup(pair.a,pair.b,0));
+    return;
+  }
+  const worry=kind==='worry', fight=kind==='fight';
+  ask(fight ? 'Discutí con '+state.people[other].name+'. ¿Crees que podríamos hablar?'
+    : worry ? 'Algo me preocupa… ¿Tienes un minuto?' : 'Me siento sin compañía. ¿Me presentas a alguien?');
+  const answer=yes=>{
+    if (fight) heard.add(issueKey(pair));
+    else {
+      heard.add(companyKey(id));
+      if (worry) {
         api.isla_worry(id); // Listening can lift spirits, never edit a bond.
         refresh(); save();
       }
-      switchPage('Respuesta');
-      renderView();
-      $('thought').textContent=yes ? '¡Gracias por escucharme!' : 'Está bien, gracias por escucharme.';
-      feedback(yes ? 'Si nos acercas, podemos conversar.' : 'Me tomaré un tiempo.');
-    };
-    act('No creo que sea buena idea.',()=>answer(false),true);
-    act('No te preocupes, '+p.name+'. Yo me encargo.',()=>answer(true),true);
-    return;
-  }
-  state.pairs.filter(x => x.a === selected || x.b === selected).forEach(x => {
-    const other = state.people[x.a === selected ? x.b : x.a].name;
-    if (x.confess >= 0) {
-      const from = x.confess, to = from === x.a ? x.b : x.a, who = state.people[from].name;
-      act(`Animar a ${who}`, () => api.isla_confession(from, to, 1));
-      act(`Que ${who} espere`, () => api.isla_confession(from, to, 0));
     }
-    if (x.breakup) {
-      act(`¿Y si hablas con ${other}?`, () => api.isla_breakup(x.a, x.b, 1));
-      act('Tómate tu tiempo.', () => api.isla_breakup(x.a, x.b, 0));
-    }
-  });
+    switchPage('Respuesta');
+    renderView();
+    $('thought').textContent=yes ? '¡Gracias por escucharme!' : 'Está bien, gracias por escucharme.';
+    feedback(worry ? (yes ? 'Hablar contigo me ayuda.' : 'Podemos hablar otro día.')
+      : yes ? 'Si nos acercas, podemos conversar.' : 'Me tomaré un tiempo.');
+  };
+  act(worry ? 'Ahora no puedo. ¿Hablamos luego?' : 'No creo que sea buena idea.',()=>answer(false),true);
+  act(worry ? 'Claro, '+p.name+'. Te escucho.' : 'No te preocupes, '+p.name+'. Yo me encargo.',()=>answer(true),true);
 }
 $('cardClose').onclick = backVisit;
 

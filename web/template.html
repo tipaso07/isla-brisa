@@ -56,9 +56,12 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
  background:#fffdf2;color:#243b3d;border:var(--line) solid var(--ink);border-radius:2cqw;padding:1.8cqh 2.5cqw;
  font-size:2.8cqw;line-height:1.18;box-shadow:0 .8cqh #1b343639;overflow-wrap:anywhere}
 #thought{top:14.5%;width:max-content;max-width:87%;font-weight:700}
-#thought:after{content:"";position:absolute;top:100%;left:46%;width:2.4cqw;height:2.4cqw;background:#fffdf2;border:solid var(--ink);border-width:0 var(--line) var(--line) 0;transform:translateY(-45%) rotate(45deg)}
 #reply{bottom:2.4%;width:92%;font-size:2.55cqw;font-weight:700;background:#fff2ba}
-#card #cardClose{position:absolute;right:1.6%;top:2.5%;width:8cqw;height:11.25cqh;line-height:1;z-index:2;padding:0;font-size:5cqw;display:grid;place-items:center}
+/* Small pixel controls, with a larger transparent touch target. */
+#card #cardClose{position:absolute;right:1.67%;top:2.5%;width:4.16667cqw;height:4.16667cqw;line-height:1;z-index:2;padding:0;
+ display:grid;grid-template:100% / 100%;place-items:center;background:#fff3c6;border:0;box-shadow:inset 0 -2px #dcb573}
+#cardClose::after{content:"";position:absolute;inset:-1.66667cqw}
+#card #cardClose:focus-visible{outline:2px solid #50af9e;outline-offset:1px}
 #profile{position:absolute;inset:2.5% auto 2.5% 1.65%;width:35%;display:flex;flex-direction:column;background:var(--paper);
  border:var(--line) solid var(--ink);border-radius:2.4cqw;overflow:hidden;box-shadow:inset 0 -1cqh #edc877,0 1cqh #112c3955, .7cqw 0 #112c3922}
 #profile header{padding:1.6cqh 1.9cqw;background:#106e69;color:#fffbdf;border-bottom:var(--line) solid #244549;display:grid;gap:.7cqh}
@@ -93,12 +96,15 @@ canvas.portrait{width:32px;height:32px;max-width:100%;display:block;pointer-even
 #pickList button{width:100%;display:flex;align-items:center;gap:1.4cqw;min-height:11.5cqh;white-space:normal;overflow-wrap:anywhere;text-align:left;
  font-size:2.5cqw;font-weight:700;line-height:1.12;padding:1cqh 1.3cqw;margin:0 0 1.3cqh;border-width:var(--line);background:#fffcf0;box-shadow:inset 0 -3px #ead7a2}
 #pickList button.on{background:#a7e4ce;box-shadow:inset 0 -3px #7eb6a5;opacity:1}
-#pickList button:first-child{background:#d2eee1;box-shadow:inset 0 -3px #9ccbb4}
+#pickList #choices button:first-child{background:#d2eee1;box-shadow:inset 0 -3px #9ccbb4}
 #pickList button small{flex:none;margin-left:auto;color:#235856;font-size:2.1cqw}
 #pickList button canvas{flex:none;width:5cqw;height:5cqw}
-#profile #social button{background:#ffebaf}
-#profile #social{display:grid;gap:1.4cqh}
-#profile #social button{white-space:normal;overflow-wrap:anywhere;text-align:left;padding:1.4cqw;line-height:1.25;font:inherit}
+/* Every answer, including the first and last, uses the same pixel bevel. */
+#profile #social{display:grid;grid-auto-rows:1fr;gap:1.5cqh}
+#profile #social button{appearance:none;background:#ffebaf;color:#263e49;border:0;box-shadow:inset 0 -3px #e6c981;
+ margin:0;white-space:normal;overflow-wrap:anywhere;text-align:left;padding:1.25cqw 1.4cqw;line-height:1.23;font-size:2.6cqw}
+#profile #social button:focus-visible{outline:2px solid #378477;outline-offset:-3px}
+#profile #social button:active{background:#f8df95;box-shadow:inset 0 2px #e6c981}
 #card button:focus-visible,#journal button:focus-visible{outline:3px solid #115687;outline-offset:-4px}
 #game.inVisit #pointer,#game.inVisit #menu,#game.inVisit #hud,#game.inVisit #exitRoom{display:none}
 
@@ -160,14 +166,17 @@ body:has(#game:not([hidden])) #msg{position:fixed;z-index:5;top:15%;left:50%;tra
 *,*:before,*:after{border-radius:0!important}
 button,input,select,textarea{font-family:Isla,monospace}
 #card{--px:max(2px,.5cqw)}
-#thought,#reply,#profile,#visitActions button,#card #cardClose,#pickList button{border:0;
+#thought,#reply,#profile,#visitActions button,#pickList button{border:0;
  box-shadow:0 calc(-1 * var(--px)) var(--ink),0 var(--px) var(--ink),calc(-1 * var(--px)) 0 var(--ink),var(--px) 0 var(--ink)}
 #pickList{padding:var(--px)}
 #pickList button{margin-bottom:calc(var(--px) * 3)}
 #pickList button.on{box-shadow:0 calc(-1 * var(--px)) var(--ink),0 var(--px) var(--ink),calc(-1 * var(--px)) 0 var(--ink),var(--px) 0 var(--ink),inset 0 -3px #7eb6a5}
 #pickList canvas{order:-1;flex:none;width:6cqw;height:6cqw;image-rendering:pixelated}
-#thought:after{width:calc(var(--px) * 7);height:calc(var(--px) * 5);left:46%;border:0;transform:none;
- background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 5' shape-rendering='crispEdges'%3E%3Cpath fill='%23253a40' d='M0 0H7V2H6V3H5V4H4V5H3V4H2V3H1V2H0Z'/%3E%3Cpath fill='%23fffdf2' d='M1 0H6V2H5V3H4V4H3V3H2V2H1Z'/%3E%3C/svg%3E") center/100% 100%}
+/* Pixel speech tail, in the same grid units as the thought box. */
+#thought:before,#thought:after{content:"";position:absolute;top:100%;left:46%;width:calc(7 * var(--px));height:calc(5 * var(--px));
+ background:var(--ink);clip-path:polygon(0 0,100% 0,100% 40%,86% 40%,86% 60%,71% 60%,71% 80%,57% 80%,57% 100%,43% 100%,43% 80%,29% 80%,29% 60%,14% 60%,14% 40%,0 40%)}
+#thought:after{left:calc(46% + var(--px));width:calc(5 * var(--px));height:calc(4 * var(--px));background:#fffdf2;
+ clip-path:polygon(0 0,100% 0,100% 50%,80% 50%,80% 75%,60% 75%,60% 100%,40% 100%,40% 75%,20% 75%,20% 50%,0 50%)}
 /* Each sheet stays inside the 480 x 320 game. Use only the screen as size container. */
 #editor,#editor *{box-sizing:border-box}
 #editor{position:absolute;inset:0;z-index:6;background:#246665;color:#264041;
@@ -234,7 +243,7 @@ button,input,select,textarea{font-family:Isla,monospace}
 #create input[type=range]::-moz-range-thumb{width:6px;height:12px;background:#ee8151;border:2px solid #353d3b}
 #create input[type=checkbox]{appearance:none;-webkit-appearance:none;width:13px;height:13px;margin:0 3px;vertical-align:-2px;background:#fff3c6;border:2px solid #353d3b}
 #create input[type=checkbox]:checked{background:#ee8151;box-shadow:inset 0 0 0 2px #fff3c6}
-#cardClose svg{width:62%;height:62%;fill:#253c42}
+#cardClose svg{width:80%;height:80%;fill:#305453;pointer-events:none}
 #cardClose .back,#cardClose[data-icon=back] .close{display:none}
 #cardClose[data-icon=back] .back{display:block}
 </style>
