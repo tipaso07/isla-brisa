@@ -169,7 +169,7 @@ bool Game::lift(int id) {
     if (lifted_ >= 0 || !available(id)) return false;
     const int room = actor(id).inside;
     if (room != kNoObject && (!object(room) || floorRoom_ != room)) return false;
-    stopEncounter(id);
+    leave(id);
     interruptVisit(id);
     lifted_ = id;
     liftRoom_ = room;
@@ -284,9 +284,24 @@ void Game::restoreOrigin(int id) {
     if (!outside) restoredCell_=safe.y/kStride*kRoomCols+safe.x/kStride;
 }
 
+const Game::Member* Game::Encounter::member(int id) const {
+    for (const auto& m : members) if (m.id == id) return &m;
+    return nullptr;
+}
+
+Game::Beat Game::Encounter::current() const {
+    if (script.empty()) return {};
+    const Beat& b = script.front();
+    if (b.line != Line::Walk) return b;
+    // A short remark now and then while strolling, taking turns.
+    if (t % 6 == 3 || t % 6 == 4)
+        return {members[(t / 6) % members.size()].id, Line::Stroll, -1, b.ticks};
+    return {-1, Line::Walk, -1, b.ticks};
+}
+
 const Game::Encounter* Game::encounter(int id) const {
     for (const auto& e : encounters_)
-        if (e.first == id || e.second == id) return &e;
+        if (e.member(id)) return &e;
     return nullptr;
 }
 
@@ -295,12 +310,6 @@ bool Game::busy(int id) const {
     for (int i=0; i<town_.size(); ++i)
         if (visit(i).host == id || (i == id && visit(i).host >= 0)) return true;
     return false;
-}
-
-void Game::stopEncounter(int id) {
-    for (auto it=encounters_.begin(); it!=encounters_.end(); ++it) {
-        if (it->first==id || it->second==id) { encounters_.erase(it); return; }
-    }
 }
 
 // Meet within two real steps, not through a wall. Keep the dropped actor
@@ -351,36 +360,445 @@ bool Game::approach(int id, int other, Point to, Point& first, Point& second) co
     return false;
 }
 
-void Game::invite(int id, Point to) {
-    if (!available(id) || busy(id)) return;
-    for (int j=0; j<town_.size(); ++j) {
-        if (j==id || !available(j) || busy(j) || actor(j).inside!=actor(id).inside) continue;
-        Point first, second;
-        if (!approach(id,j,to,first,second)) continue;
-        settle(j,actor(j).pos);
-        encounters_.push_back({id,j,0,first,second});
+Game::Memory& Game::memory(int a, int b) {
+    if (a > b) { const int c = a; a = b; b = c; }
+    for (auto& m : memory_)
+        if (m.a == a && m.b == b) return m;
+    memory_.push_back({a, b, 0, -1});
+    return memory_.back();
+}
+
+void Game::removeMember(Encounter& e, int id) {
+    for (auto it=e.members.begin(); it!=e.members.end(); ++it) {
+        if (it->id != id) continue;
+        e.members.erase(it);
+        Walker& w = walkers_[id];
+        w.rest = kSocialRest;
+        w.path.clear();
+        w.goal = kNoObject;
+        if (w.actor.inside != kNoObject && w.wait < 6) w.wait = 6;
+        if (w.outside < 6) w.outside = 6;
+        break;
+    }
+    const bool speaking = !e.script.empty() && e.script.front().who == id;
+    for (auto it=e.script.begin(); it!=e.script.end();) {
+        if (it->who == id || it->about == id) it = e.script.erase(it);
+        else ++it;
+    }
+    if (speaking) e.t = 0;
+    if (e.leader == id && !e.members.empty()) e.leader = e.members.front().id;
+}
+
+void Game::finish(Encounter& e) {
+    while (!e.members.empty()) removeMember(e, e.members.back().id);
+    e.script.clear();
+}
+
+// Take one resident out; the others carry on while there are at least two.
+void Game::leave(int id) {
+    for (auto it=encounters_.begin(); it!=encounters_.end(); ++it) {
+        if (!it->member(id)) continue;
+        removeMember(*it, id);
+        if (it->members.size() < 2) finish(*it);
+        else settleScript(*it);
+        if (it->members.empty()) encounters_.erase(it);
         return;
     }
 }
 
+// A placed resident earns one conversation a day with someone; Town owns
+// arguments, bonds and the daily limit for spontaneous ones.
+void Game::pay(const Encounter& e, int a, int b) {
+    if (!e.manual || town_.pair(a,b).chatsToday == 0) town_.chat(a,b);
+}
+
+void Game::start(int a, int b, Point first, Point second, bool manual) {
+    Encounter e;
+    e.members = {{a, first}, {b, second}};
+    e.manual = manual;
+    e.leader = a;
+    Memory& past = memory(a,b);
+    const bool recent = past.rest > 0;
+    past.rest = kPairRest;
+    const Bond bond = town_.bond(a,b);
+    const auto say = [&](int who, Line line, int ticks) { e.script.push_back({who, line, -1, ticks}); };
+    const auto pause = [&](int ticks) { e.script.push_back({-1, Line::None, -1, ticks}); };
+    pause(2); // notice and look at each other
+    const bool hurried = town_.want(a) == Want::Eat || town_.want(b) == Want::Eat;
+    if (town_.fighting(a,b) || bond == Bond::Enemies) {
+        say(a, Line::Tense, 2); pause(2); say(b, Line::TenseReply, 2);
+    } else if (recent || hurried) {
+        say(a, Line::Hello, 2); say(b, Line::Reply, 2);
+    } else if (bond == Bond::Strangers) {
+        say(a, Line::HelloNew, 2); pause(1); say(b, Line::ReplyNew, 2);
+        e.script.push_back({-1, Line::Decide, -1, 0});
+    } else {
+        const bool close = bond >= Bond::Friends;
+        say(a, close ? Line::HelloFriend : Line::Hello, 2); say(b, Line::Reply, 2);
+        const auto low = [&](int id) {
+            return town_.character(id).worried || town_.character(id).happiness < 36;
+        };
+        if (close && (low(a) || low(b))) {
+            const int sad = low(a) ? a : b;
+            pause(1); say(sad, Line::Worry, 2); pause(3);
+            say(sad == a ? b : a, Line::Comfort, 2); pause(2);
+        } else {
+            const int talk = town_.character(a).profile.personality.talk +
+                             town_.character(b).profile.personality.talk;
+            int turns = close ? 1 + random(2) + (talk >= 11) : 1;
+            if (bond >= Bond::BestFriends) turns = 2 + random(2);
+            for (int k=0; k<turns; ++k) { pause(1); say(k % 2 ? b : a, Line::Chat, 2); }
+        }
+        e.script.push_back({-1, Line::Decide, -1, 0});
+    }
+    encounters_.push_back(e);
+}
+
+// Somebody else arrives. They decide once, from how well they know each one.
+bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
+    if (static_cast<int>(e.members.size()) >= kMaxGroup || e.member(third) ||
+        (!placed && (e.asked & (1u << third)))) return false;
+    e.asked |= 1u << third;
+    const int a = e.members[0].id, b = e.members[1].id;
+    const auto hostile = [&](int m) {
+        return town_.fighting(third,m) || town_.bond(third,m) == Bond::Enemies;
+    };
+    if (hostile(a) || hostile(b)) return false;
+    bool intimate = false;
+    for (const Beat& beat : e.script)
+        intimate = intimate || beat.line == Line::Worry || beat.line == Line::Comfort ||
+                   beat.line == Line::Tense || beat.line == Line::TenseReply;
+    const bool hurried = town_.want(third) == Want::Eat;
+    const bool metA = town_.bond(third,a) != Bond::Strangers;
+    const bool metB = town_.bond(third,b) != Bond::Strangers;
+    const bool wellA = town_.bond(third,a) >= Bond::Friends;
+    const bool wellB = town_.bond(third,b) >= Bond::Friends;
+    const int shy = town_.character(third).profile.personality.talk <= 3 ? 15 : 0;
+    const int roll = random(100);
+    enum class Choice { Ignore, Wave, Join, Introduce } choice = Choice::Wave;
+    int friendId = -1, stranger = -1;
+    if (hurried || intimate) choice = placed ? Choice::Wave : Choice::Ignore;
+    else if (wellA && wellB) choice = roll < 90 - shy ? Choice::Join : Choice::Wave;
+    else if (metA != metB) {
+        friendId = metA ? a : b;
+        stranger = metA ? b : a;
+        const bool well = metA ? wellA : wellB;
+        if (roll < (well ? 85 : 50) - shy) choice = Choice::Introduce;
+    } else if (metA) choice = roll < 60 - shy ? Choice::Join : Choice::Wave;
+    else {
+        const bool chatty = town_.character(a).profile.personality.talk >= 6 ||
+                            town_.character(b).profile.personality.talk >= 6;
+        if (placed && roll < (chatty ? 35 : 12) - shy) choice = Choice::Join; // invited in
+        else if (!placed && roll >= 35) choice = Choice::Ignore;
+    }
+    if (choice == Choice::Ignore) return false;
+
+    e.members.push_back({third, seat});
+    Walker& w = walkers_[third];
+    w.path.clear();
+    w.goal = kNoObject;
+    if (w.actor.inside == kNoObject) w.actor.pos = seat;
+    else if (w.wait < 6) w.wait = 6;
+
+    std::vector<Beat> hello;
+    const int host = metA ? a : b;
+    if (choice == Choice::Wave) {
+        hello = {{third, Line::Wave, -1, 2}, {third, Line::Leave, -1, 0}};
+    } else if (choice == Choice::Introduce) {
+        hello = {{friendId, Line::Introduce, third, 3}, {stranger, Line::Meet, third, 2},
+                 {third, Line::Meet, stranger, 2}};
+    } else {
+        const int welcomer = (wellB && !wellA) ? b : host;
+        hello = {{welcomer, Line::Welcome, third, 2}, {third, Line::Join, welcomer, 2}};
+    }
+    // Nobody talks over the sentence being said. A stroll stops for a moment.
+    const bool walking = e.walking();
+    if (walking) { e.script.front().ticks -= e.t; e.t = 0; }
+    const std::size_t at = walking || e.script.empty() ? 0 : 1;
+    if (choice == Choice::Wave) {
+        e.script.insert(e.script.begin() + at, hello.begin(), hello.end());
+        return true;
+    }
+    bool strolls = false;
+    for (const Beat& beat : e.script) strolls = strolls || beat.line == Line::Walk;
+    if (!strolls) {
+        e.script.resize(at);
+        hello.push_back({third, Line::Chat, -1, 2});
+        hello.push_back({-1, Line::None, -1, 1});
+        hello.push_back({host, Line::Chat, -1, 2});
+        hello.push_back({-1, Line::Decide, -1, 0});
+    }
+    e.script.insert(e.script.begin() + at, hello.begin(), hello.end());
+    return true;
+}
+
+void Game::invite(int id, Point to) {
+    if (!available(id) || busy(id)) return;
+    Point first, second;
+    for (auto& e : encounters_) {
+        if (actor(e.members[0].id).inside != actor(id).inside) continue;
+        for (const Member m : std::vector<Member>(e.members)) {
+            if (!approach(id,m.id,to,first,second)) continue;
+            if (consider(e,id,first,true)) return;
+            break;
+        }
+    }
+    for (int j=0; j<town_.size(); ++j) {
+        if (j==id || !available(j) || busy(j) || actor(j).inside!=actor(id).inside) continue;
+        if (!approach(id,j,to,first,second)) continue;
+        settle(j,actor(j).pos);
+        start(id,j,first,second,true);
+        return;
+    }
+}
+
+// Spontaneous gatherings: neighbours who happen to pass next to each other.
+void Game::crossings() {
+    const int count = town_.size();
+    const auto near = [this](int a, int b) {
+        return std::abs(actor(a).pos.x-actor(b).pos.x) + std::abs(actor(a).pos.y-actor(b).pos.y) == 1;
+    };
+    const auto free = [this](int id) {
+        return available(id) && !busy(id) && walkers_[id].rest == 0;
+    };
+    for (auto& e : encounters_) {
+        if (actor(e.members[0].id).inside != kNoObject) continue;
+        for (int c=0; c<count; ++c) {
+            if (!free(c) || actor(c).inside != kNoObject || !freeOutside(c,actor(c).pos)) continue;
+            for (const Member m : std::vector<Member>(e.members))
+                if (near(c,m.id)) { consider(e,c,actor(c).pos,false); break; }
+        }
+    }
+    for (int a = 0; a < count; ++a) {
+        for (int b = a + 1; b < count; ++b) {
+            if (a == lifted_ || b == lifted_ || encounter(a) || encounter(b)) continue;
+            const Actor& x = walkers_[a].actor;
+            const Actor& y = walkers_[b].actor;
+            if (x.inside != kNoObject || y.inside != kNoObject) {
+                // Shops and cafés keep their quick chats; houses use visits.
+                if (x.inside != y.inside) continue;
+                const Object* room = object(x.inside);
+                if (room && room->kind != Kind::House && random(8) == 0) town_.chat(a, b);
+                continue;
+            }
+            if (!near(a,b) || !free(a) || !free(b) || memory(a,b).rest > 0) continue;
+            if (town_.fighting(a,b) || town_.bond(a,b) == Bond::Enemies) continue;
+            if (!freeOutside(a,x.pos) || !freeOutside(b,y.pos) || random(3) != 0) continue;
+            start(a,b,x.pos,y.pos,false);
+        }
+    }
+}
+
+// Somewhere to wander to together; false when there is no comfortable way.
+bool Game::chooseStroll(Encounter& e) {
+    const int lead = e.leader;
+    const int room = actor(lead).inside;
+    if (room == kNoObject) {
+        const Point from = actor(lead).pos;
+        std::vector<Point> route;
+        for (int n=0; n<40; ++n) {
+            const Point to{from.x + random(19) - 9, from.y + random(15) - 7};
+            if (!freeOutside(lead,to) || !map_.findPath(from,to,route)) continue;
+            if (route.size() < 5 || route.size() > 14) continue;
+            e.goal = to;
+            e.dir = {};
+            e.stuck = 0;
+            return true;
+        }
+        return false;
+    }
+    // Indoors: everybody moves a few steps to another free spot of the same room.
+    if (floorRoom_ != room) return false;
+    const std::vector<Body> everyone = bodies_;
+    for (auto it=bodies_.begin(); it!=bodies_.end();)
+        if (e.member(it->id)) it = bodies_.erase(it); else ++it;
+    const Point offsets[] = {{80,0},{-80,0},{0,48},{0,-48},{48,40},{-48,40},{48,-40},{-48,-40}};
+    const int first = random(8);
+    bool found = false;
+    for (int n=0; n<8 && !found; ++n) {
+        const Point d = offsets[(first+n)%8];
+        bool clear = true;
+        for (const Member& m : e.members)
+            clear = clear && clearFloor({m.seat.x+d.x, m.seat.y+d.y}, m.id);
+        if (!clear) continue;
+        for (Member& m : e.members) m.seat = {m.seat.x+d.x, m.seat.y+d.y};
+        found = true;
+    }
+    bodies_ = everyone;
+    return found;
+}
+
+// One tile per tick. Side by side where there is room, otherwise in file.
+void Game::stroll(Encounter& e) {
+    if (actor(e.leader).inside != kNoObject) return;
+    const auto gap = [](Point a, Point b) { return std::abs(a.x-b.x) + std::abs(a.y-b.y); };
+    const Point from = actor(e.leader).pos;
+    std::vector<Point> route;
+    if (from == e.goal || !map_.findPath(from,e.goal,route) || route.empty()) {
+        e.stuck = 99;
+        return;
+    }
+    const Point next = route.front();
+    const Point dir{next.x-from.x, next.y-from.y};
+    for (int i=0; i<town_.size(); ++i)
+        if (!e.member(i) && actor(i).inside == kNoObject && !town_.character(i).away &&
+            (actor(i).pos == next || (i == lifted_ && actor(i).pos == next))) {
+            ++e.stuck;
+            return;
+        }
+    // The leader waits for whoever fell behind, and hesitates at a corner.
+    bool wait = false;
+    for (const Member& m : e.members)
+        if (m.id != e.leader && gap(actor(m.id).pos, from) > 2) wait = true;
+    if (!wait && !(e.dir == Point{}) && !(e.dir == dir)) { e.dir = dir; return; }
+    Point trail = from;
+    if (!wait) {
+        walkers_[e.leader].actor.pos = next;
+        e.dir = dir;
+        e.stuck = 0;
+    } else {
+        ++e.stuck;
+    }
+    const Point head = actor(e.leader).pos;
+    // Whoever stood on the leader's next tile swaps places: they cross.
+    int crossed = -1;
+    for (const Member& m : e.members)
+        if (!wait && m.id != e.leader && actor(m.id).pos == head) {
+            walkers_[m.id].actor.pos = from;
+            crossed = m.id;
+        }
+    bool beside = false;
+    for (const Member& m : e.members) {
+        if (m.id == e.leader || m.id == crossed) continue;
+        const Point at = actor(m.id).pos;
+        Point to = at;
+        if (!wait && !beside) {
+            for (const Point side : {Point{head.x-dir.y, head.y+dir.x}, Point{head.x+dir.y, head.y-dir.x}})
+                if (gap(at,side) == 1 && freeOutside(m.id,side)) { to = side; beside = true; break; }
+        }
+        if (to == at) {
+            std::vector<Point> step;
+            if (gap(at,trail) == 1 && freeOutside(m.id,trail)) to = trail;
+            else if (gap(at,trail) > 1 && map_.findPath(at,trail,step) && !step.empty() &&
+                     freeOutside(m.id,step.front())) to = step.front();
+        }
+        walkers_[m.id].actor.pos = to;
+        trail = at;
+    }
+    for (Member& m : e.members) m.seat = actor(m.id).pos;
+}
+
+// Apply the pending decisions and the effects of the beat that just began.
+void Game::settleScript(Encounter& e) {
+    while (!e.script.empty()) {
+        const Beat beat = e.script.front();
+        if (beat.line == Line::Leave) {
+            e.script.erase(e.script.begin());
+            e.t = 0;
+            removeMember(e, beat.who);
+            if (e.members.size() < 2) { finish(e); return; }
+        } else if (beat.line == Line::Decide) {
+            e.script.erase(e.script.begin());
+            const int a = e.members[0].id, b = e.members[1].id;
+            const Bond bond = town_.bond(a,b);
+            int chance = bond >= Bond::BestFriends ? 80 : bond >= Bond::Friends ? 60 :
+                         bond == Bond::Acquaintances ? 30 : 10;
+            int energy = 0;
+            for (const Member& m : e.members) energy += town_.character(m.id).profile.personality.energy;
+            chance += energy / static_cast<int>(e.members.size()) >= 6 ? 10 : 0;
+            if (town_.fighting(a,b) || random(100) >= chance) {
+                e.script.push_back({-1, Line::Farewell, -1, 0});
+                continue;
+            }
+            // Take turns choosing where to go.
+            Memory& past = memory(a,b);
+            e.leader = past.leader == a ? b : a;
+            if (!chooseStroll(e)) {
+                e.script.push_back({-1, Line::Farewell, -1, 0});
+                continue;
+            }
+            past.leader = e.leader;
+            const int other = e.leader == a ? b : a;
+            const bool indoors = actor(e.leader).inside != kNoObject;
+            e.script = {{e.leader, Line::Invite, other, 2}, {other, Line::Accept, e.leader, 2},
+                        {-1, Line::Walk, -1, indoors ? 6 : 14 + random(7)},
+                        {-1, Line::None, -1, 3}, {-1, Line::Farewell, -1, 0}};
+        } else if (beat.line == Line::Farewell) {
+            e.script.erase(e.script.begin());
+            if (e.members.size() == 3 && !e.parted && random(2) == 0) {
+                // One goes on their way; the other two stay a little longer.
+                const int going = e.members[random(3)].id;
+                e.parted = true;
+                std::vector<int> stay;
+                for (const Member& m : e.members) if (m.id != going) stay.push_back(m.id);
+                e.script = {{going, Line::Bye, -1, 2}, {going, Line::Leave, -1, 0},
+                            {stay[0], Line::Chat, -1, 2}, {stay[1], Line::Chat, -1, 2},
+                            {-1, Line::Farewell, -1, 0}};
+            } else {
+                for (const Member& m : e.members) e.script.push_back({m.id, Line::Bye, -1, 2});
+            }
+        } else {
+            return;
+        }
+    }
+    finish(e);
+}
+
+void Game::encounterTick(Encounter& e) {
+    const int room = actor(e.members[0].id).inside;
+    for (const Member m : std::vector<Member>(e.members))
+        if (!available(m.id) || actor(m.id).inside != room) removeMember(e, m.id);
+    if (e.members.size() < 2 || ++e.age > 120) { finish(e); return; }
+    settleScript(e);
+    if (e.script.empty()) return;
+    if (e.age == 1 && room == kNoObject) {
+        // Placed two tiles apart: one real step brings them together.
+        for (const Member& m : e.members) {
+            if (actor(m.id).pos == m.seat) continue;
+            if (!freeOutside(m.id,m.seat)) { finish(e); return; }
+            walkers_[m.id].actor.pos = m.seat;
+        }
+    }
+    ++e.t;
+    bool over = e.t >= e.script.front().ticks;
+    if (e.walking()) {
+        stroll(e);
+        over = over || e.stuck >= 4 || (room == kNoObject && actor(e.leader).pos == e.goal);
+    }
+    if (!over) return;
+    e.script.erase(e.script.begin());
+    e.t = 0;
+    // Hunger does not wait for the goodbye.
+    bool excused = false;
+    for (const Beat& b : e.script) excused = excused || b.line == Line::Hurry;
+    for (const Member& m : e.members) {
+        if (excused || e.script.empty() || town_.want(m.id) != Want::Eat || e.age < 6) continue;
+        e.script.insert(e.script.begin(), {{m.id, Line::Hurry, -1, 2}, {m.id, Line::Leave, -1, 0}});
+        excused = true;
+    }
+    settleScript(e);
+    if (e.script.empty()) return;
+    // Rewards happen exactly once, when the answering sentence starts.
+    const Beat& now = e.script.front();
+    const int a = e.members[0].id, b = e.members[1].id;
+    if (now.line == Line::Reply || now.line == Line::ReplyNew || now.line == Line::TenseReply) {
+        const bool fought = town_.fighting(a,b);
+        pay(e,a,b);
+        if (!fought && town_.fighting(a,b)) e.script = {{b, Line::TenseReply, -1, 2}};
+    } else if (now.line == Line::Meet && now.who == e.members.back().id && now.about >= 0) {
+        pay(e,now.who,now.about);
+    } else if (now.line == Line::Join && now.about >= 0) {
+        pay(e,now.who,now.about);
+    }
+}
+
 void Game::conversations() {
+    for (auto& m : memory_) if (m.rest > 0) --m.rest;
+    for (auto& w : walkers_) if (w.rest > 0) --w.rest;
     for (auto it=encounters_.begin(); it!=encounters_.end();) {
-        Encounter& e=*it;
-        const int a=e.first,b=e.second;
-        if (!available(a) || !available(b) || actor(a).inside!=actor(b).inside ||
-            ++e.elapsed >= kGoodbye) {
-            it=encounters_.erase(it);
-            continue;
-        }
-        if (e.elapsed==1 && actor(a).inside==kNoObject) {
-            if (!freeOutside(a,e.left)) { it=encounters_.erase(it); continue; }
-            walkers_[a].actor.pos=e.left;
-        }
-        // A previous chat today can still get a greeting, but never another
-        // player-triggered reward. Town owns arguments, bonds and daily limits.
-        if (e.elapsed==kGather && town_.pair(a,b).chatsToday==0)
-            e.chatted=town_.chat(a,b);
-        ++it;
+        encounterTick(*it);
+        if (it->members.empty()) it=encounters_.erase(it);
+        else ++it;
     }
 }
 
@@ -422,8 +840,8 @@ void Game::move(int id) {
     const Point next = w.path.front();
     if (lifted_ >= 0 && liftRoom_ == kNoObject && next == actor(lifted_).pos) return;
     for (const auto& e : encounters_)
-        if (actor(e.first).inside==kNoObject &&
-            (next==e.left || next==e.right || next==actor(e.first).pos)) return;
+        for (const Member& m : e.members)
+            if (actor(m.id).inside==kNoObject && (next==m.seat || next==actor(m.id).pos)) return;
     if (!map_.walkable(next)) {
         w.path.clear();
         w.goal = kNoObject;
@@ -495,21 +913,7 @@ void Game::step() {
     sendVisitorsOut();
     if (lifted_ >= 0 && actor(lifted_).inside != liftRoom_) lifted_ = -1;
     meetings();
-    for (int a = 0; a < count; ++a) {
-        for (int b = a + 1; b < count; ++b) {
-            if (a == lifted_ || b == lifted_ || encounter(a) || encounter(b)) continue;
-            const Actor& x = walkers_[a].actor;
-            const Actor& y = walkers_[b].actor;
-            if (x.inside != kNoObject || y.inside != kNoObject) {
-                if (x.inside != y.inside) continue;
-                const Object* room = object(x.inside);
-                if (!room || room->kind == Kind::House) continue;
-            }
-            const int dx = x.pos.x - y.pos.x;
-            const int dy = x.pos.y - y.pos.y;
-            if (dx * dx + dy * dy <= 1 && random(8) == 0) town_.chat(a, b);
-        }
-    }
+    crossings();
 }
 
 void Game::catchUp(int hours) {
@@ -574,7 +978,7 @@ bool Game::reconcile(int a, int b) { return after(town_.reconcile(a, b)); }
 bool Game::travel(int id) {
     if (!town_.travel(id)) return false;
     if (id == lifted_) lifted_ = -1;
-    stopEncounter(id);
+    leave(id);
     Walker& w = walkers_[id];
     if (const Object* o = object(w.actor.inside)) w.actor.pos = Map::door(*o);
     w.actor.inside = kNoObject;
@@ -589,7 +993,7 @@ bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBre
 
 std::string Game::save() const {
     Writer out;
-    out.put(12); // resident encounters; held actors always save at their origin
+    out.put(13); // group encounters; held actors always save at their origin
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -610,10 +1014,20 @@ std::string Game::save() const {
     }
     out.put(static_cast<int>(encounters_.size()));
     for (const auto& e : encounters_) {
-        out.put(e.first); out.put(e.second); out.put(e.elapsed); out.put(e.chatted);
-        out.put(e.left.x); out.put(e.left.y); out.put(e.right.x); out.put(e.right.y);
+        out.put(static_cast<int>(e.members.size()));
+        for (const auto& m : e.members) { out.put(m.id); out.put(m.seat.x); out.put(m.seat.y); }
+        out.put(e.t); out.put(e.age); out.put(e.stuck); out.put(e.leader);
+        out.put(e.goal.x); out.put(e.goal.y); out.put(e.dir.x); out.put(e.dir.y);
+        out.put(static_cast<long long>(e.asked)); out.put(e.manual); out.put(e.parted);
+        out.put(static_cast<int>(e.script.size()));
+        for (const auto& b : e.script) {
+            out.put(b.who); out.put(static_cast<int>(b.line)); out.put(b.about); out.put(b.ticks);
+        }
     }
-    out.put(12);
+    out.put(static_cast<int>(memory_.size()));
+    for (const auto& m : memory_) { out.put(m.a); out.put(m.b); out.put(m.rest); out.put(m.leader); }
+    for (const Walker& w : walkers_) out.put(w.rest);
+    out.put(13);
     return out.data;
 }
 
@@ -622,7 +1036,8 @@ bool Game::load(const std::string& data) {
     Game next = *this;
     next.lifted_ = -1;
     next.encounters_.clear();
-    const int version = static_cast<int>(in.get(6, 12));
+    next.memory_.clear();
+    const int version = static_cast<int>(in.get(6, 13));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
@@ -650,31 +1065,61 @@ bool Game::load(const std::string& data) {
                     host.actor.inside != w.actor.inside) return false;
             } else if (v.elapsed != 0 && v.elapsed != kEnd) return false;
         }
-        next.encounters_.clear();
-        if (version>=12) {
-            const int n=static_cast<int>(in.get(0,next.town_.size()/2));
+        const int people = next.town_.size();
+        if (version == 12) {
+            // Two-person records of the previous format. The chat they paid is
+            // already in Town, so dropping the gathering repeats nothing.
+            const int n=static_cast<int>(in.get(0,people/2));
+            for (int j=0; j<n*8; ++j) in.get(0,1000000);
+        } else if (version >= 13) {
+            const int n=static_cast<int>(in.get(0,people/2));
             for (int j=0; j<n; ++j) {
-                const int maxId=next.town_.size()-1;
-                Encounter e{};
-                e.first=static_cast<int>(in.get(0,maxId));
-                e.second=static_cast<int>(in.get(0,maxId));
-                e.elapsed=static_cast<int>(in.get(0,kGoodbye-1));
-                e.chatted=in.get(0,1)!=0;
-                if (!in.ok() || e.first==e.second || (e.chatted && e.elapsed<kGather) ||
-                    next.busy(e.first) || next.busy(e.second)) return false;
-                const int room=next.actor(e.first).inside;
-                if (room!=next.actor(e.second).inside) return false;
-                for (Point* p : {&e.left,&e.right}) {
-                    p->x=static_cast<int>(in.get(0,448));
-                    p->y=static_cast<int>(in.get(0,288));
-                    if (room==kNoObject ? !next.map_.walkable(*p) : (p->x%8 || p->y%8)) return false;
+                Encounter e;
+                const int size=static_cast<int>(in.get(2,kMaxGroup));
+                for (int k=0; k<size; ++k) {
+                    Member m{};
+                    m.id=static_cast<int>(in.get(0,people-1));
+                    m.seat.x=static_cast<int>(in.get(0,448));
+                    m.seat.y=static_cast<int>(in.get(0,288));
+                    if (!in.ok() || e.member(m.id) || next.busy(m.id) ||
+                        (k && next.actor(m.id).inside!=next.actor(e.members[0].id).inside)) return false;
+                    e.members.push_back(m);
                 }
-                const int gap=std::abs(e.left.x-e.right.x)+std::abs(e.left.y-e.right.y);
-                if (gap!=(room==kNoObject ? 1 : 40) || (room==kNoObject &&
-                    (!(next.actor(e.second).pos==e.right) ||
-                     (e.elapsed && !(next.actor(e.first).pos==e.left))))) return false;
+                e.t=static_cast<int>(in.get(0,60));
+                e.age=static_cast<int>(in.get(0,121));
+                e.stuck=static_cast<int>(in.get(0,100));
+                e.leader=static_cast<int>(in.get(0,people-1));
+                e.goal.x=static_cast<int>(in.get(0,kMaxWidth-1));
+                e.goal.y=static_cast<int>(in.get(0,kMaxHeight-1));
+                e.dir.x=static_cast<int>(in.get(-1,1));
+                e.dir.y=static_cast<int>(in.get(-1,1));
+                e.asked=static_cast<std::uint32_t>(in.get(0,(1<<kMaxCharacters)-1));
+                e.manual=in.get(0,1)!=0;
+                e.parted=in.get(0,1)!=0;
+                const int beats=static_cast<int>(in.get(1,32));
+                for (int k=0; k<beats; ++k) {
+                    Beat b;
+                    b.who=static_cast<int>(in.get(-1,people-1));
+                    b.line=static_cast<Line>(in.get(0,static_cast<int>(Line::Leave)));
+                    b.about=static_cast<int>(in.get(-1,people-1));
+                    b.ticks=static_cast<int>(in.get(-60,60));
+                    if (!in.ok() || (b.who>=0 && !e.member(b.who))) return false;
+                    e.script.push_back(b);
+                }
+                if (!in.ok() || !e.member(e.leader)) return false;
                 next.encounters_.push_back(e);
             }
+            const int pairs=static_cast<int>(in.get(0,people*people));
+            for (int j=0; j<pairs; ++j) {
+                Memory m{};
+                m.a=static_cast<int>(in.get(0,people-1));
+                m.b=static_cast<int>(in.get(0,people-1));
+                m.rest=static_cast<int>(in.get(0,kPairRest));
+                m.leader=static_cast<int>(in.get(-1,people-1));
+                if (!in.ok()) return false;
+                next.memory_.push_back(m);
+            }
+            for (Walker& w : next.walkers_) w.rest=static_cast<int>(in.get(0,kSocialRest));
         }
         if (in.get(version,version)!=version) return false;
     }

@@ -162,6 +162,7 @@ public:
 private:
     int discover(Character& c, int food);
     friend class Game;
+    friend struct GameTestAccess;
     void limitOfflineXp(int hours, int before);
     struct Link {
         int friendship = 0;

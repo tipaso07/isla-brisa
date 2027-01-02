@@ -945,18 +945,39 @@ test('no captura detrás de menús ni coloca al perder el toque',()=>{
   assert.equal(h.run("!lift && calls.join('/')==='up0/0:6:6:0'"),true);
 });
 
+// Same shape the core sends: who else is there and what is being said now.
+const chatting = (others, speaker, line, more = {}) =>
+  ({ with: others, speaker, line, about: -1, walk: 0, age: 3, t: 0, x: 0, y: 0, ...more });
+
 test('encuentro exterior: se miran, se turnan y no se altera la amistad al dibujar',()=>{
   const g=game();
-  Object.assign(g.people[0],{x:6,y:6,encounter:{peer:1,side:0,phase:1}});
-  Object.assign(g.people[1],{x:7,y:6,encounter:{peer:0,side:1,phase:1}});
+  Object.assign(g.people[0],{x:6,y:6,encounter:chatting([1],0,1)});
+  Object.assign(g.people[1],{x:7,y:6,encounter:chatting([0],0,1)});
   g.run('refresh()');g.frame(800);
   assert.equal(g.run('!!encounterText(0) && !encounterText(1)'),true);
-  assert.equal(g.run("facePeer(7,6,6,6)"),'left');
-  for(const p of g.people)p.encounter.phase=2;
-  g.data.pairs=[{a:0,b:1,fight:true}];g.run('refresh()');
+  assert.equal(g.run("talkFacing(0,id=>state.people[id])"),'right');
+  assert.equal(g.run("talkFacing(1,id=>state.people[id])"),'left');
+  for(const p of g.people)Object.assign(p.encounter,{speaker:1,line:19});
+  g.run('refresh()');
   assert.equal(g.run('encounterText(0)'),"");
-  assert.match(g.run('encounterText(1)'),/Otro/);
+  assert.ok(['Otro día…','Ahora no puedo.'].includes(g.run('encounterText(1)')));
+  for(const p of g.people)Object.assign(p.encounter,{speaker:-1,line:0});
+  g.run('refresh()');
+  assert.equal(g.run('encounterText(0)+encounterText(1)'),'');
   assert.equal(g.counts()[0],0);
+});
+
+test('presentación entre tres: nombra a quien presenta y cada cual mira al que habla',()=>{
+  const g=game();
+  g.people.push({...g.people[0],name:'Mara',x:9,y:6,gender:0});
+  const who=[{name:'Ana',x:6,y:6},{name:'Leo',x:8,y:6},{}];
+  who.forEach((o,i)=>Object.assign(g.people[i],o,{group:1,
+    encounter:chatting([0,1,2].filter(n=>n!==i),0,12,{about:2})}));
+  g.run('refresh()');g.frame(800);
+  assert.equal(g.run('encounterText(0)'),'Leo, ella es Mara.');
+  assert.equal(g.run("talkFacing(1,id=>state.people[id])"),'left');
+  assert.equal(g.run("talkFacing(2,id=>state.people[id])"),'left');
+  assert.equal(spoken(g).length,1);
 });
 
 test('encuentro interior: usa las rutas de la sala, mira a la pareja y sigue caminando',()=>{
@@ -966,11 +987,12 @@ test('encuentro interior: usa las rutas de la sala, mira a la pareja y sigue cam
   g.run('inside=17;refresh();const seats=roomLayout(2).meeting;');
   for(let i=0;i<2;i++){
     const cell=g.run('seats['+i+']');
-    g.people[i].encounter={peer:1-i,side:i,phase:1,x:g.run('roomX('+cell+')'),y:g.run('roomY('+cell+')')};
+    g.people[i].encounter=chatting([1-i],0,1,{x:g.run('roomX('+cell+')'),y:g.run('roomY('+cell+')')});
     g.run('const pos'+i+'='+cell+';indoor.set('+i+',{room:17,kind:2,cell:pos'+i+',x:roomX(pos'+i+'),y:roomY(pos'+i+'),spot:-1,rest:0})');
   }
-  g.run('refresh()');
+  g.run('refresh()');g.frame(30);
   assert.equal(g.run("indoor.get(0).facing==='right' && indoor.get(1).facing==='left' && !!indoor.get(0).line && !indoor.get(1).line"),true);
+  assert.equal(spoken(g).length,1);
   for(const p of g.people) delete p.encounter;
   g.run('refresh()');g.frame(50);
   assert.equal(g.run('indoor.get(0).spot>=0 && indoor.get(1).spot>=0'),true);
@@ -1089,7 +1111,7 @@ test('el sabor neutral se recuerda y no revela platos sin probar de otro vecino'
 function talking(z, cam, at, rows = [6, 6]) {
   const g = game();
   g.run(`zoom=${z};cam={x:${cam[0]},y:${cam[1]}}`);
-  g.people.forEach((p, i) => Object.assign(p, { x: at[i], y: rows[i], encounter: { peer: 1 - i, side: i, phase: 2 } }));
+  g.people.forEach((p, i) => Object.assign(p, { x: at[i], y: rows[i], encounter: chatting([1 - i], 1, 3) }));
   g.run('refresh()'); g.frame(800);
   return g;
 }
@@ -1102,7 +1124,7 @@ test('la frase queda sobre la cabeza del que habla en todos los zooms y posicion
     for (const col of [1, Math.floor(w / 2), Math.floor(w) - 2]) {
       const g = talking(z, [4, 2], [4 + col, 4 + col - 1], [2 + Math.floor(h / 2), 2 + Math.floor(h / 2)]);
       const [s] = spoken(g);
-      assert.equal(s.text, '¡Qué gusto!');
+      assert.ok(['¡Qué gusto!', '¡Hola! ¿Qué tal?'].includes(s.text));
       const head = (col - 1) * 32 * z / 2 + 8 * z; // speaker 1 is one column to the left
       assert.ok(Math.abs(s.x - head) < 0.01, 'anchor');
       assert.ok(s.l >= 2 && s.r <= 478 && s.t >= 2 && s.b <= 318, 'on screen');

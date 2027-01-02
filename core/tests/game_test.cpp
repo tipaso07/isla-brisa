@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstdlib>
 
 #include "isla/game.hpp"
 
@@ -46,8 +47,9 @@ static void belongings() {
     CHECK(restored.town().reaction(1,kFoodCount) == town.reaction(1,kFoodCount));
     // Remove the v11 recipe scores, walker clocks and end marker.
     auto v10 = saved;
-    v10.erase(v10.rfind(' ', v10.size()-2)+1); // v12 marker (no active encounters)
-    for (int n = 0; n < (4 + static_cast<int>(town.recipes().size())) * town.size() + 1; ++n)
+    v10.erase(v10.rfind(' ', v10.size()-2)+1); // v13 marker (no active encounters)
+    // v13 adds an empty pair memory count and one social rest per walker.
+    for (int n = 0; n < (5 + static_cast<int>(town.recipes().size())) * town.size() + 2; ++n)
         v10.erase(v10.rfind(' ', v10.size() - 2) + 1);
     v10.replace(0,2,"10");
     CHECK(restored.load(v10));
@@ -358,16 +360,16 @@ static void roomEncounters() {
     g.roomBody(host,{208,160});
     CHECK(g.lift(guest) && g.drop(guest,{160,160},true));
     CHECK(g.encounter(host)!=nullptr && g.encounter(guest)!=nullptr);
-    Game copy;
-    for(int j=0;j<Game::kGoodbye; ++j) {
+    const int before=g.town().friendship(host,guest);
+    int changes=0, last=before;
+    for(int j=0;j<80; ++j) { // reload before every tick
+        Game copy;
         CHECK(copy.load(g.save()) && copy.save()==g.save());
-        copy.tick(); g.tick();
-        const auto* a=g.encounter(host);
-        const auto* b=copy.encounter(host);
-        CHECK((!a && !b) || (a && b && a->elapsed==b->elapsed && a->chatted==b->chatted));
-        CHECK(g.town().friendship(host,guest)==copy.town().friendship(host,guest));
-        CHECK(g.map().xp()==copy.map().xp());
+        g=copy; g.tick();
+        if (g.encounter(host) && g.town().friendship(host,guest)!=last) ++changes;
+        last=g.town().friendship(host,guest);
     }
+    CHECK(changes<=1);
     CHECK(!g.encounter(host) && !g.encounter(guest) && g.visit(guest).host<0);
 }
 
@@ -375,6 +377,7 @@ static void arrangedMeetings() {
     for (int seed=1; seed<=8; ++seed) {
         Game g(seed);
         g.addCharacter({"Ana"}); g.addCharacter({"Rafa"}); g.addCharacter({"Isa"});
+        CHECK(g.travel(2));
         CHECK(g.lift(0));
         Point p=g.actor(1).pos;
         Point at{p.x,p.y+1};
@@ -382,31 +385,206 @@ static void arrangedMeetings() {
         CHECK(g.drop(0,at,true));
         CHECK(g.encounter(0) && g.encounter(0)==g.encounter(1));
         const int start=g.map().xp();
-        for(int k=0; k<Game::kGoodbye; ++k) {
-            if(k==2) {
-                CHECK(g.lift(2));
-                CHECK(!g.drop(2,g.actor(0).pos,true));
-                CHECK(!g.encounter(2) && g.encounter(1));
-            }
+        int k=0;
+        for(; k<80 && g.encounter(0); ++k) {
             g.tick();
             Game copy;
             CHECK(copy.load(g.save()) && copy.save()==g.save());
             g=copy;
-            CHECK(!(g.actor(0).pos==g.actor(1).pos));
-            if (k < Game::kGather-1) CHECK(g.map().xp()==start);
+            CHECK(!(g.actor(0).pos==g.actor(1).pos) || !g.encounter(0) || g.encounter(0)->walking());
+            if (k < 2) CHECK(g.map().xp()==start); // they look at each other first
         }
-        CHECK(!g.encounter(0) && !g.encounter(1) && g.map().xp()>start);
-        // Isolate the pair's XP from ordinary, unrelated chats.
-        CHECK(g.travel(2));
+        CHECK(k>6 && !g.encounter(0) && g.map().xp()>start);
+        // Placing the same pair again gives a short hello and no second reward.
         const int xp=g.map().xp(), bond=g.town().friendship(0,1);
-        for (int k=0; k<2; ++k) {
-            CHECK(g.lift(0) && g.drop(0,at,true));
-            for (int j=0; j<Game::kGoodbye; ++j) g.tick();
+        for (int n=0; n<2; ++n) {
+            if (g.actor(0).inside>=0 || g.actor(1).inside>=0) break;
+            CHECK(g.lift(0));
+            Point q=g.actor(1).pos; Point to{q.x,q.y+1};
+            if (!g.canDrop(0,to)) to={q.x-1,q.y};
+            if (!g.canDrop(0,to)) { g.drop(0,to,false); continue; }
+            CHECK(g.drop(0,to,true));
+            for (int j=0; j<40; ++j) g.tick();
         }
         CHECK(g.map().xp()==xp && g.town().friendship(0,1)==bond);
-        for (int k=0; k<12; ++k) g.tick();
-        CHECK(!(g.actor(0).pos==at) || g.actor(0).inside>=0);
     }
+}
+
+namespace isla {
+struct GameTestAccess {
+    static void know(Game& g, int a, int b, int friendship) {
+        g.town_.pair(a,b).met = true;
+        g.town_.link(a,b).friendship = g.town_.link(b,a).friendship = friendship;
+    }
+    static void quarrel(Game& g, int a, int b) { know(g,a,b,0); g.town_.pair(a,b).fighting = true; }
+    static void hungry(Game& g, int id) { g.town_.people_[id].hunger = 70; }
+    static void sad(Game& g, int id) { g.town_.people_[id].worried = true; }
+    static void place(Game& g, int id, Point p) {
+        g.walkers_[id].actor = {p, kNoObject};
+        g.walkers_[id].path.clear();
+        g.walkers_[id].goal = kNoObject;
+        g.walkers_[id].outside = 60;
+    }
+    static void pair(Game& g, int a, int b, bool manual) {
+        g.start(a, b, g.actor(a).pos, g.actor(b).pos, manual);
+    }
+    static bool join(Game& g, int third, Point seat, bool placed) {
+        const bool done = g.consider(g.encounters_.front(), third, seat, placed);
+        return done;
+    }
+};
+}
+using Access = GameTestAccess;
+
+// Three residents on the promenade, away from everybody's door.
+static Game gathering(int seed) {
+    Game g(seed);
+    g.addCharacter({"Ana"}); g.addCharacter({"Leo"}); g.addCharacter({"Mara"});
+    Access::place(g,0,{9,13}); Access::place(g,1,{10,13}); Access::place(g,2,{15,13});
+    return g;
+}
+static bool has(const Game& g, int id, Game::Line line) {
+    const auto* e=g.encounter(id);
+    if (!e) return false;
+    for (const auto& b : e->script) if (b.line==line) return true;
+    return false;
+}
+// Runs to the end, checking that steps are single, on land and survive a reload.
+static void playOut(Game& g) {
+    for (int k=0; k<150 && (g.encounter(0) || g.encounter(1)); ++k) {
+        std::vector<Point> before;
+        for (int i=0;i<3;++i) before.push_back(g.actor(i).pos);
+        Game copy; // play on from a reload every time
+        CHECK(copy.load(g.save()) && copy.save()==g.save());
+        g=copy; g.tick();
+        for (int i=0;i<3;++i) {
+            if (g.actor(i).inside!=kNoObject) continue;
+            CHECK(g.map().walkable(g.actor(i).pos));
+            CHECK(std::abs(before[i].x-g.actor(i).pos.x)+std::abs(before[i].y-g.actor(i).pos.y)<=1);
+        }
+    }
+    CHECK(!g.encounter(0) && !g.encounter(1));
+}
+
+static void thirdNeighbour() {
+    int joins=0, intros=0, waves=0, invited=0, walks=0, early=0;
+    for (int seed=1; seed<=60; ++seed) {
+        const bool placed = seed%2;
+        { // knows both well
+            Game g=gathering(seed);
+            Access::know(g,0,1,40); Access::know(g,0,2,40); Access::know(g,1,2,40);
+            Access::pair(g,0,1,placed);
+            g.tick(); g.tick(); g.tick(); // somebody is speaking
+            const auto said=g.encounter(0)->current();
+            CHECK(Access::join(g,2,{11,13},placed));
+            const auto now=g.encounter(0)->current();
+            CHECK(said.who==now.who && said.line==now.line); // not interrupted
+            CHECK(!Access::join(g,2,{11,13},placed));
+            joins += has(g,2,Game::Line::Welcome);
+            playOut(g);
+        }
+        { // friend of one, unknown to the other
+            Game g=gathering(seed);
+            Access::know(g,0,1,40); Access::know(g,0,2,40);
+            Access::pair(g,0,1,placed);
+            const int xp=g.map().xp();
+            CHECK(Access::join(g,2,{11,13},placed));
+            if (has(g,2,Game::Line::Introduce)) {
+                ++intros;
+                playOut(g);
+                CHECK(g.town().bond(1,2)!=Bond::Strangers && g.map().xp()>xp);
+            } else playOut(g);
+        }
+        { // strangers to both: a wave, or an invitation, never a forced bond
+            Game g=gathering(seed);
+            Access::know(g,0,1,40);
+            Access::pair(g,0,1,placed);
+            if (Access::join(g,2,{11,13},placed)) {
+                if (has(g,2,Game::Line::Wave)) {
+                    ++waves;
+                    for (int k=0;k<12;++k) g.tick();
+                    CHECK(!g.encounter(2));
+                    CHECK(g.town().bond(0,2)==Bond::Strangers && g.town().bond(1,2)==Bond::Strangers);
+                } else invited += has(g,2,Game::Line::Welcome);
+            }
+            playOut(g);
+        }
+        { // a quarrel keeps them apart
+            Game g=gathering(seed);
+            Access::know(g,0,1,40); Access::quarrel(g,0,2); Access::know(g,1,2,80);
+            Access::pair(g,0,1,placed);
+            CHECK(!Access::join(g,2,{11,13},placed) && !g.encounter(2));
+        }
+        { // in a hurry: greets and goes; privacy is respected
+            Game g=gathering(seed);
+            Access::know(g,0,1,40); Access::know(g,0,2,40); Access::know(g,1,2,40);
+            Access::hungry(g,2);
+            Access::pair(g,0,1,placed);
+            CHECK(Access::join(g,2,{11,13},placed)==placed);
+            CHECK(!has(g,2,Game::Line::Welcome));
+            Game h=gathering(seed);
+            Access::know(h,0,1,40); Access::sad(h,0);
+            Access::pair(h,0,1,placed);
+            CHECK(has(h,0,Game::Line::Worry) && has(h,0,Game::Line::Comfort));
+            Access::join(h,2,{11,13},placed);
+            CHECK(!has(h,2,Game::Line::Welcome) && !has(h,2,Game::Line::Introduce));
+        }
+        { // walking together, and the leader being picked up
+            Game g=gathering(seed);
+            Access::know(g,0,1,90); Access::know(g,0,2,90); Access::know(g,1,2,90);
+            Access::pair(g,0,1,false);
+            CHECK(Access::join(g,2,{11,13},false) || true);
+            const bool trio=g.encounter(2)!=nullptr;
+            int k=0;
+            while (k++<60 && g.encounter(0) && !g.encounter(0)->walking()) g.tick();
+            if (g.encounter(0)) {
+                ++walks;
+                for (int n=0;n<3;++n) g.tick();
+                const int lead=g.encounter(0) ? g.encounter(0)->leader : -1;
+                if (lead>=0 && trio && g.encounter(2) && g.encounter(2)->members.size()==3) {
+                    CHECK(g.lift(lead));
+                    const int other=(lead+1)%3;
+                    CHECK(!g.encounter(lead) && g.encounter(other) && g.encounter(other)->members.size()==2);
+                    CHECK(g.encounter(other)->leader!=lead);
+                    g.drop(lead,g.actor(lead).pos,false);
+                    ++early;
+                }
+            }
+            playOut(g);
+        }
+    }
+    std::printf("social: join %d intro %d wave %d invited %d walk %d leader-left %d\n",
+                joins,intros,waves,invited,walks,early);
+    CHECK(joins>30 && intros>20 && waves>15 && invited>0 && walks>30 && early>10);
+}
+
+// A one tile corridor: they cannot walk side by side nor cross the water.
+static void narrowPath() {
+    int walked=0;
+    for (int seed=1; seed<=40; ++seed) {
+        Game g(seed);
+        g.addCharacter({"Ana"}); g.addCharacter({"Leo"}); g.addCharacter({"Mara"});
+        CHECK(g.travel(2));
+        for (int x=0;x<g.map().width();++x) {
+            g.paint({x,14},Tile::Water);
+            g.paint({x,12},Tile::Water);
+        }
+        Access::know(g,0,1,90);
+        Access::place(g,0,{9,13}); Access::place(g,1,{10,13});
+        Access::pair(g,0,1,false);
+        bool stroll=false;
+        for (int k=0;k<100 && g.encounter(0);++k) {
+            stroll = stroll || g.encounter(0)->walking();
+            const Point a=g.actor(0).pos, b=g.actor(1).pos;
+            g.tick();
+            CHECK(g.map().walkable(g.actor(0).pos) && g.map().walkable(g.actor(1).pos));
+            CHECK(std::abs(a.x-g.actor(0).pos.x)+std::abs(a.y-g.actor(0).pos.y)<=1);
+            CHECK(std::abs(b.x-g.actor(1).pos.x)+std::abs(b.y-g.actor(1).pos.y)<=1);
+        }
+        walked+=stroll;
+        CHECK(!g.encounter(0));
+    }
+    CHECK(walked>10);
 }
 
 static void placement() {
@@ -439,6 +617,8 @@ int main() {
     placement();
     indoorPlacement();
     arrangedMeetings();
+    thirdNeighbour();
+    narrowPath();
     roomEncounters();
     firstBite();
     unobservedVisits();

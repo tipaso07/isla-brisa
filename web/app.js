@@ -580,23 +580,23 @@ function stepRoom(room,kind,people,dt) {
       continue;
     }
     if (p.encounter) {
-      const e=p.encounter, other=state.people[e.peer]?.encounter;
-      if (other && other.peer===i) {
-        // C++ selected both positions. Walk along the normal furniture routes;
-        // a reload mid-approach continues from the stored fractional step.
-        const goal=e.y/ROOM_STEP*ROOM_COLS+e.x/ROOM_STEP;
-        if (layout.exit[goal]>=0) {
-          if (a.goal!==goal) { a.goal=goal; a.route=layout.stepsTo(goal); }
-          const occupied=cell=>people.some(o=>{
-            const b=indoor.get(o.i);
-            return o.i!==i && b?.room===room &&
-              Math.abs(roomX(cell)-b.x)<T && Math.abs(roomY(cell)-b.y)<T;
-          });
-          a.moving=walkIndoor(a,a.route,88*dt,occupied);
-          if (!a.moving) a.facing=facePeer(e.x,e.y,other.x,other.y);
-          a.spot=-1; a.rest=0;
-          continue;
-        }
+      // C++ selected the seats. Walk along the normal furniture routes;
+      // a reload mid-approach continues from the stored fractional step.
+      const e=p.encounter, goal=e.y/ROOM_STEP*ROOM_COLS+e.x/ROOM_STEP;
+      if (layout.exit[goal]>=0) {
+        if (a.goal!==goal) { a.goal=goal; a.route=layout.stepsTo(goal); }
+        const occupied=cell=>people.some(o=>{
+          const b=indoor.get(o.i);
+          return o.i!==i && b?.room===room &&
+            Math.abs(roomX(cell)-b.x)<T && Math.abs(roomY(cell)-b.y)<T;
+        });
+        a.moving=walkIndoor(a,a.route,88*dt,occupied);
+        if (!a.moving) a.facing=talkFacing(i,id=>{
+          const o=indoor.get(id);
+          return o?.room===room ? o : null;
+        });
+        a.spot=-1; a.rest=0;
+        continue;
       }
     }
     a.goal=a.route=null;
@@ -666,23 +666,60 @@ function greeting(i) {
 function facePeer(x,y,ox,oy) {
   return Math.abs(x-ox)>Math.abs(y-oy) ? (x<ox?'right':'left') : (y<oy?'down':'up');
 }
-// Turn, relationship and reaction all come from the same simulation snapshot.
+// The core decides who speaks and what kind of thing is said (same order as
+// Game::Line); here it only gets words, coloured by temperament.
+const SPOKEN = [
+  null, ['¡Hola!', '¡Ey, hola!'], ['¡Qué alegría verte!', '¡Justo pensaba en ti!'],
+  ['¡Qué gusto!', '¡Hola! ¿Qué tal?'], ['Hola… no nos conocíamos.', 'Creo que no nos conocemos.'],
+  ['Mucho gusto.', 'Un gusto, de verdad.'], null, ['Hoy no me siento bien…', '¿Te quedas un rato?'],
+  ['Aquí estoy.', 'Tranqui, no hay apuro.'], ['¿Damos una vuelta?', '¿Caminamos un poco?'],
+  ['¡Vamos!', 'Claro, te sigo.'], ['¡Nos vemos!', 'Hasta luego.'], null, null,
+  ['¿Vienes con nosotros?', '¡Ven, acércate!'], ['¡Claro!', 'Me apunto.'],
+  ['…hola.', '¡Hola a los dos!'], ['Me voy, tengo hambre.', 'Ya regreso, voy por algo.'],
+  ['¿Podemos hablar?', 'Oye… tenemos que hablar.'], ['Otro día…', 'Ahora no puedo.'],
+  ['Qué rico día.', '¿Vamos por ahí?', 'Me gusta esta zona.']
+];
+// Small talk by group: Tranqui, Chispa, Líder, Soñador.
+const SMALL_TALK = [
+  ['Hoy todo va con calma.', 'Me gustó descansar un rato.', 'Ajá, te entiendo.'],
+  ['¡No sabes lo que pasó!', '¡Deberíamos hacer algo!', '¡Jaja, en serio!'],
+  ['Tengo un plan para hoy.', 'Yo lo haría así.', '¿Y tú qué opinas?'],
+  ['Anoche soñé con el mar.', '¿Has mirado las nubes?', 'Me quedé pensando en eso.']
+];
 function encounterText(i) {
+  const p=state.people[i], e=p.encounter;
+  if (!e || e.speaker!==i || !e.line) return '';
+  // Stable during a turn (also after a reload), different on the next one.
+  const turn=i+Math.max(0, e.age-e.t), pick=list=>list[turn%list.length];
+  const about=state.people[e.about];
+  if (e.line===6) return pick(SMALL_TALK[p.group] || SMALL_TALK[0]);
+  if (e.line===12) {
+    const listener=state.people[e.with.find(id=>id!==e.about)];
+    const who=about.gender===0 ? 'ella es ' : about.gender===1 ? 'él es ' : 'te presento a ';
+    return `${listener.name}, ${who}${about.name}.`;
+  }
+  if (e.line===13) return about ? `Mucho gusto, ${about.name}.` : 'Mucho gusto.';
+  return SPOKEN[e.line] ? pick(SPOKEN[e.line]) : '';
+}
+// The speaker looks at the others; the others look at the speaker.
+function talkFacing(i, at) {
   const e=state.people[i].encounter;
-  if (!e?.phase || (e.phase===1 ? 0 : 1)!==e.side) return '';
-  const rel=state.pairs.find(p=>(p.a===i && p.b===e.peer) || (p.b===i && p.a===e.peer));
-  if (rel?.fight) return e.side ? 'Otro día…' : '¿Podemos hablar?';
-  if (state.people[i].worried || state.people[i].happiness<36)
-    return e.side ? 'Gracias por venir.' : '¿Me acompañas?';
-  if (rel?.bond>=4) return e.side ? '¡Justo pensaba en ti!' : '¡Qué alegría verte!';
-  return e.side ? '¡Qué gusto!' : '¡Hola!';
+  const look=e.speaker>=0 && e.speaker!==i ? [e.speaker] : e.with;
+  const spots=look.map(at).filter(Boolean), me=at(i);
+  if (!spots.length || !me) return 'down';
+  return facePeer(me.x, me.y, spots.reduce((n,o)=>n+o.x,0)/spots.length,
+    spots.reduce((n,o)=>n+o.y,0)/spots.length);
+}
+// A small nod: the speaker as the sentence starts, a listener a moment later.
+function talkNod(i, since) {
+  const e=state.people[i].encounter;
+  if (!e || e.speaker<0 || e.walk) return 0;
+  if (e.speaker===i) return e.t===0 && since<180 ? 2 : 0;
+  return e.line===6 && e.t===1 && e.with.indexOf(e.speaker)>=0 && since>250 && since<430 ? 1 : 0;
 }
 function indoorThought(p, i, kind) {
   const a = indoor.get(i);
-  if (p.encounter) {
-    const other=indoor.get(p.encounter.peer);
-    return !a.moving && other && !other.moving ? encounterText(i) : '';
-  }
+  if (p.encounter) return a.moving ? '' : encounterText(i);
   if (a.moving || (a.spot<0 && !a.greeting)) return '';
   if (night() && kind === 2) return 'Zzz…';
   if (a.greeting) return greeting(i);
@@ -771,7 +808,8 @@ function drawSpeech(scale) {
       b: (v.top + (v.top < v.bottom - T ? 30 : 16)) * scale });
   for (const who of speeches) {
     // Their speaker left the camera: say nothing rather than stick to an edge.
-    if (who.x < 0 || who.x > 480 || who.bottom < 0 || who.top > 320) continue;
+    const middle = (who.top + who.bottom) / 2;
+    if (who.x < 0 || who.x > 480 || middle < 0 || middle > 320) continue;
     const lines = wrapSpeech(who.text);
     const w = Math.max(...lines.map(textWidth)) + 6, h = lines.length * LINE_HEIGHT + 2;
     const box = placeSpeech(who, w, h, avoid);
@@ -888,13 +926,13 @@ function drawScene() {
         return { y: p.y + 1, paint: () => sprite(p, x, y, 'up', t > 0.23) };
       }
       const x = m.fromX + (p.x - m.fromX) * t, y = m.fromY + (p.y - m.fromY) * t;
-      const other = p.encounter && state.people[p.encounter.peer];
-      const facing = other ? facePeer(x,y,other.x,other.y) : m.facing;
-      const line = other && encounterText(i);
-      const nod = line && ((pausedAt ?? performance.now()) - tickedAt < 180) ? 2 : 0;
+      const striding = t < 1 && (m.fromX !== p.x || m.fromY !== p.y);
+      const facing = p.encounter && !striding ? talkFacing(i,id=>state.people[id]) : m.facing;
+      const line = p.encounter ? encounterText(i) : '';
+      const nod = p.encounter ? talkNod(i, (pausedAt ?? performance.now()) - tickedAt) : 0;
       return { y: y + 1.01, paint: () => {
         const left=(x-cam.x)*T, top=(y-cam.y)*T+nod;
-        paintPerson(i,left,top,facing,t < 1 && (m.fromX !== p.x || m.fromY !== p.y));
+        paintPerson(i,left,top,facing,striding);
         if (line) speakAt(line,p,left,top,zoom/2);
       }};
     }))
@@ -1243,6 +1281,7 @@ function thought(p) {
   const here = p.inside >= 0 && p.inside === inside && indoor.get(state.people.indexOf(p));
   if (here && here.room === inside && here.line) return here.line;
   if (p.away) return '¡Cuánto tendré que contar cuando vuelva!';
+  if (p.encounter) return 'Estaba en plena charla.';
   if (p.worried) return 'Hay algo que me preocupa. ¿Me escuchas?';
   if (p.hunger >= 60) return 'Me está sonando la barriga…';
   if (p.happiness < 40) return 'Me vendría bien un poco de compañía.';

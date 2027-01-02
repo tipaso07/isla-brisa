@@ -40,13 +40,38 @@ public:
     void roomFloor(int room, const std::string& mask);
     void roomBody(int id, Point p);
 
-    // One record for both speakers. Targets are tiles outside, room pixels inside.
-    struct Encounter {
-        int first, second, elapsed;
-        Point left, right;
-        bool chatted = false;
+    // Residents talking together. The core decides who says what kind of thing,
+    // where they stroll and who joins or leaves; the client only words and draws it.
+    enum class Line : int {
+        None, Hello, HelloFriend, Reply, HelloNew, ReplyNew, Chat, Worry, Comfort, Invite,
+        Accept, Bye, Introduce, Meet, Welcome, Join, Wave, Hurry, Tense, TenseReply, Stroll,
+        Walk, Decide, Farewell, Leave // actions, never worded
     };
-    static constexpr int kGather = 4, kGoodbye = kGather + 2*kTurn;
+    struct Beat {
+        int who = -1; // resident id, -1 for a silence
+        Line line = Line::None;
+        int about = -1;
+        int ticks = 0;
+    };
+    // Seats are tiles outside and room pixels inside.
+    struct Member { int id; Point seat; };
+    struct Encounter {
+        std::vector<Member> members; // two or three
+        std::vector<Beat> script;    // the front one is happening now
+        int t = 0, age = 0, stuck = 0;
+        int leader = -1;
+        Point goal{}, dir{};
+        std::uint32_t asked = 0;     // residents who already decided about joining
+        bool manual = false;         // placed by the player: one reward a day
+        bool parted = false;         // somebody already left this gathering early
+
+        const Member* member(int id) const;
+        bool walking() const { return !script.empty() && script.front().line == Line::Walk; }
+        Beat current() const;        // what is being said right now
+    };
+    static constexpr int kMaxGroup = 3;
+    static constexpr int kPairRest = 180;  // ticks before a pair stops again by itself
+    static constexpr int kSocialRest = 24; // ticks walking alone after any gathering
     const Encounter* encounter(int id) const;
     void tick();
     void catchUp(int hours);
@@ -86,6 +111,7 @@ public:
     bool load(const std::string& data); // leaves the game untouched on failure
 
 private:
+    friend struct GameTestAccess; // sets up relationships for the social tests
     struct Walker {
         Actor actor;
         std::vector<Point> path;
@@ -94,6 +120,7 @@ private:
         int outside = 0; // minimum walk before another daytime stop
         Visit visit;
         int home = kNoObject;
+        int rest = 0; // no spontaneous gathering until it reaches zero
     };
 
     std::vector<Actor> actors() const;
@@ -116,11 +143,24 @@ private:
     bool freeOutside(int id, Point to) const;
     bool clearFloor(Point to, int ignore = -1, int partner = -1) const;
     bool busy(int id) const;
-    void stopEncounter(int id);
+    struct Memory { int a, b, rest, leader; };
+    Memory& memory(int a, int b);
+    void leave(int id);
+    void finish(Encounter& e);
     void invite(int id, Point to);
+    void start(int a, int b, Point first, Point second, bool manual);
+    bool consider(Encounter& e, int third, Point seat, bool placed);
     void conversations();
+    void encounterTick(Encounter& e);
+    void settleScript(Encounter& e);
+    void stroll(Encounter& e);
+    bool chooseStroll(Encounter& e);
+    void pay(const Encounter& e, int a, int b);
+    void crossings();
+    void removeMember(Encounter& e, int id);
     bool approach(int id, int other, Point to, Point& first, Point& second) const;
     std::vector<Encounter> encounters_;
+    std::vector<Memory> memory_;
     void interruptVisit(int id);
     void settle(int id, Point to);
     void restoreOrigin(int id);

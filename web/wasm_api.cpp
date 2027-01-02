@@ -180,14 +180,20 @@ API(isla_state) const char* isla_state() {
              "],\"snacks\":" + ids(c.snacks);
         s += ",\"tasted\":" + num(c.tasted);
         if (const auto* e=game->encounter(i)) {
-            const bool second = e->second==i;
-            const Point goal = second ? e->right : e->left;
-            const int phase = e->elapsed < Game::kGather ? 0 :
-                e->elapsed < Game::kGather + Game::kTurn ? 1 : 2;
-            s += ",\"encounter\":{\"peer\":" + num(second ? e->first : e->second) +
-                ",\"side\":" + num(second) + ",\"phase\":" + num(phase) +
-                ",\"x\":" + num(goal.x) + ",\"y\":" + num(goal.y) +
-                ",\"chatted\":" + num(e->chatted) + "}";
+            const Game::Beat now = e->current();
+            const Point seat = e->member(i)->seat;
+            s += ",\"encounter\":{\"with\":[";
+            bool first = true;
+            for (const auto& m : e->members) {
+                if (m.id == i) continue;
+                if (!first) s += ',';
+                s += num(m.id);
+                first = false;
+            }
+            s += "],\"x\":" + num(seat.x) + ",\"y\":" + num(seat.y) +
+                 ",\"speaker\":" + num(now.who) + ",\"line\":" + num(static_cast<int>(now.line)) +
+                 ",\"about\":" + num(now.about) + ",\"walk\":" + num(e->walking()) +
+                 ",\"age\":" + num(e->age) + ",\"t\":" + num(e->t) + "}";
         }
         const Game::Visit& visit = game->visit(i);
         if (visit.host >= 0) {
