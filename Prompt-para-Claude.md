@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: [4.1, mover vecinos](#fase-41), implementada con QA abierto. Siguiente propuesta: [4.2, conversaciones y paseos](#fase-42).** Primero comprueba la pulsación larga en la laptop y corrige el texto que aparece lejos del hablante (4.2a). Después, si el jugador lo pide, aborda los paseos y la incorporación de un tercero por separado. Repite los cuatro casos de QA de la fase 4 y la lista de la 4.1 antes de aprobarlas. No avances a la 5 sin revisar los resultados con el jugador. El ESP32-S3 y el mando físico quedan para más adelante.
+**Punto de corte: [4.2, conversaciones y paseos](#fase-42), implementada y con QA manual abierto (igual que 4.1).** Lo siguiente es probar en la laptop la lista de la 4.2, la de la 4.1 (incluida la pulsación larga) y los cuatro casos de la fase 4. No avances a la 5 sin revisar los resultados con el jugador. El ESP32-S3 y el mando físico quedan para más adelante.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -15,7 +15,7 @@ Antes de proponer cambios, revisa los últimos commits de `main` y contrasta est
 | 3. Interfaz | Menú Guardar / Lápiz / Retrato, carrusel, editor de vecinos, ficha con Regalar y Acciones, editor de isla por categorías con vista previa, mover y deshacer. Teclado en pantalla y controles web. | Las dos comprobaciones de hardware de la lista siguiente. |
 | 4. Visitas | Rutinas autónomas, muebles, puerta, acercamiento, miradas y saludo por turnos sin abrir la ficha. Estado social y reloj de visita en C++. | Validar con dos y tres vecinos, interrupciones y recarga. Los diálogos completos van después de ampliar las ubicaciones. |
 | 4.1. Mover vecinos | Pulsación de 450 ms con barra de progreso, colocación segura y saludo por turnos en la isla y en interiores. | Confirmar en laptop que mantener el clic sobre un vecino caminando no abre la ficha. Repetir las pruebas de cámara, colisiones y F5. |
-| 4.2. Conversaciones y paseos | Propuesta, sin implementar. Hoy el encuentro al soltar reúne solo a dos. | Primero corregir la posición del texto; luego prolongar la charla, pasear juntos y admitir a un tercero según la confianza. |
+| 4.2. Conversaciones y paseos | Texto sobre quien habla; charlas por turnos según confianza, ánimo y carácter; paseos juntos; un tercero que saluda, se presenta o se suma. Reglas en C++, guardado v13. | Validación manual en laptop. Ver límites en la sección 4.2. |
 | 5. Progreso | Hay bases para la plaza y el progreso de la isla. | Completar e integrar el ciclo de reclamar un premio, comprar y construir. |
 
 ### Fase 3: estado de las tres tareas finales
@@ -148,7 +148,7 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 <a id="fase-41"></a>
 ## 4.1. Levantar, mover y reunir vecinos
 
-**4.1a, 4.1b y 4.1c implementadas, en espera de prueba jugable.** Mantén pulsado durante 450 ms con dedo, ratón, Enter o A. Suelta para colocar. Esc o B cancela. El guardado v12 conserva los encuentros en curso y lee las versiones 6 a 11; no guarda un traslado a medias.
+**4.1a, 4.1b y 4.1c implementadas, en espera de prueba jugable.** Mantén pulsado durante 450 ms con dedo, ratón, Enter o A. Suelta para colocar. Esc o B cancela. El guardado (v13 desde la 4.2) conserva los encuentros en curso y lee las versiones anteriores desde la 6; no guarda un traslado a medias.
 
 **Avance en `main`:** `7b0b5f0` incorporó los traslados y encuentros; `34bf240` mantiene la selección del mismo vecino si camina hasta un paso durante la espera. Una barra se llena sobre su cabeza antes de levantarlo. Si ya no está al alcance, no se debe capturar al que pase detrás. Un toque corto conserva la ficha.
 
@@ -188,7 +188,7 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 <a id="fase-42"></a>
 ## 4.2. Que se note quién habla y quién quiere quedarse
 
-**Propuesta pendiente.** Implementar y probar en orden: 4.2a → 4.2b → 4.2c. Hoy, al soltar a un vecino junto a otro, hay un saludo y una respuesta. No hay paseo compartido ni incorporación de un tercero. Acercarlos crea una oportunidad; la confianza y lo que estaban haciendo determinan cómo sigue.
+**Implementada (4.2a, 4.2b y 4.2c), pendiente de aprobación manual.** Lo que sigue describe el objetivo y los criterios; al final está lo que quedó hecho, lo probado y lo que falta.
 
 ### 4.2a. Primero, colocar el texto sobre quien habla
 
@@ -225,6 +225,40 @@ La regla es la misma si se acerca solo o si lo coloca el jugador. Primero compru
 - Amplía los encuentros y las visitas existentes. En C++ conserva participantes, turno, destino, decisión de ingreso y salida; en la web, posición del texto, miradas y gestos. Reutiliza los vínculos existentes y `Town::chat()`. No llames automáticamente a las tres parejas por formar un trío. Un gesto, un turno, un paseo o una recolocación no otorgan XP por sí solos.
 - No mezcles habitaciones ni omitas la capacidad de una casa. Si el anfitrión sale, se aplican las reglas de visita. Si el jugador levanta a alguien, libera su lugar y deja que los demás continúen si pueden. El encuentro avanza aunque no se esté mirando; F5 no repite presentaciones, decisiones ni premios.
 - Prueba cada fila de la tabla por acercamiento natural y colocación manual. Incluye un tercero que llega a mitad de frase, un camino estrecho, un muro, una salida bloqueada y la retirada de quien guiaba. Guarda y recarga durante la presentación y el paseo. Comprueba vínculo, XP y retorno a la rutina. Registra qué se observó jugando y qué se simuló.
+
+### Estado de la 4.2
+
+**Implementado**
+
+- El texto se recoge al pintar y se dibuja al final, en coordenadas de pantalla 480 × 320. Se ajusta con la fuente real, evita caras y botones, pasa debajo o al lado con una punta pixel art y desaparece si el hablante sale de cámara.
+- `Game` lleva el grupo (dos o tres), el guion de turnos y pausas, el destino del paseo, quién guía y quién se va. La web solo pone las palabras, miradas y gestos.
+- Los encuentros nacen al soltar a un vecino o al cruzarse afuera. Desconocidos saludan; amigos conversan más; una preocupación da lugar a acompañar; una pelea corta la charla; con hambre se despiden antes.
+- Afuera pueden pasear lado a lado o en fila, esperarse y alternar quién guía. Adentro, tras un encuentro provocado, dan unos pasos a otro punto libre de la sala que se está viendo.
+- El tercero decide una vez según cuánto conoce a cada uno: se suma, lo presentan, saluda y sigue, o no se mete. Puede irse uno y seguir los otros dos.
+- Entre la misma pareja hay un descanso antes de volver a pararse solos. Colocarlos repetidamente no da amistad ni XP extra el mismo día.
+- Guardado v13. Lee partidas anteriores; un encuentro que estuviera a medias en una v12 se descarta sin repetir premios.
+
+**Probado automáticamente (1 de enero de 2027)**
+
+- 70 pruebas web, 2 de Python y las 4 suites nativas.
+- En C++, sobre 60 semillas: los casos del tercero al aire libre (conoce a ambos, a uno, a ninguno, pelea, hambre, charla privada), guía levantado durante el paseo, camino de una casilla y recarga en cada paso.
+- En navegador a 960 × 640 con gráficos locales: charla afuera y dentro de una casa, paseo de dos lado a lado, tercero que saluda y se va, y recarga con un encuentro en curso.
+
+**No probado o incompleto**
+
+- Nada de esto se validó a mano en la laptop, a 480 × 320 reales, ni en el ESP32-S3 o con el mando.
+- El tercero dentro de una casa y el trío caminando no se observaron en navegador; el tercero en interiores tampoco tiene prueba propia.
+- La llegada espontánea del tercero usa la misma decisión que se prueba en C++, pero su detección al cruzarse no tiene una prueba aislada.
+- El saludo de visita entre anfitrión e invitado sigue como en la fase 4: no admite un tercero ni termina en paseo.
+- En tienda y café los cruces espontáneos siguen siendo una charla sin escena.
+
+**Pruebas en la laptop**
+
+1. Soltar a un vecino junto a otro a la izquierda, al centro, a la derecha y en los bordes, con cada zoom y dentro de una casa: la frase debe quedar sobre quien habla.
+2. Dejar correr la isla y observar un cruce espontáneo: pausa, turnos, paseo y despedida.
+3. Colocar a un tercero junto a una pareja, varias veces y con distinta confianza.
+4. Levantar a uno durante el paseo: los otros deben continuar si son dos.
+5. F5 durante una presentación y durante un paseo: no debe reiniciarse ni volver a premiar.
 
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 
