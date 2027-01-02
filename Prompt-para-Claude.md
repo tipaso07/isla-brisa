@@ -4,7 +4,7 @@ Quiero una pequeña comunidad en movimiento, con una interfaz discreta que deje 
 
 ## Punto de partida para retomar con pocos créditos
 
-**Punto de corte: [4.2, conversaciones y paseos](#fase-42), implementada y con QA manual abierto (igual que 4.1).** Lo siguiente es probar en la laptop la lista de la 4.2, la de la 4.1 (incluida la pulsación larga) y los cuatro casos de la fase 4. No avances a la 5 sin revisar los resultados con el jugador. El ESP32-S3 y el mando físico quedan para más adelante.
+**Punto de corte: [4.3, cámara y convivencia](#fase-43), con pruebas manuales pendientes en laptop.** Probar la 4.3 junto a las listas de 4.2, 4.1 y los casos de la fase 4 antes de pasar a la 5. ESP32-S3 y mando físico pendientes.
 
 Antes de proponer cambios, revisa los últimos commits de `main` y contrasta este resumen con el código actual. No reinicies las fases 1 y 2 ni rehagas funciones ya implementadas. Si tu copia no contiene la corrección de Select, avísame antes de editar.
 
@@ -208,7 +208,7 @@ En las visitas a viviendas, conserva la regla de que el dueño esté en casa y r
 
 ### 4.2c. ¿Se suma el tercero?
 
-La regla es la misma si se acerca solo o si lo coloca el jugador. Primero comprueba que pueda llegar, que no esté ocupado y que haya un sitio libre. Valora **su relación con cada uno** y la disposición de quienes ya hablan. Decide una vez al llegar, no en cada paso hasta que lo acepten. Para esta primera versión, máximo tres.
+La regla es la misma si se acerca solo o si lo coloca el jugador. Primero comprueba que pueda llegar, que no esté ocupado y que haya un sitio libre. Valora **su relación con cada uno** y la disposición de quienes ya hablan. Decide una vez al llegar, no en cada paso hasta que lo acepten. En la 4.2 eran hasta tres; desde la 4.3 son hasta cuatro.
 
 | Situación | Reacción propuesta |
 | --- | --- |
@@ -231,7 +231,7 @@ La regla es la misma si se acerca solo o si lo coloca el jugador. Primero compru
 **Implementado**
 
 - El texto se recoge al pintar y se dibuja al final, en coordenadas de pantalla 480 × 320. Se ajusta con la fuente real, evita caras y botones, pasa debajo o al lado con una punta pixel art y desaparece si el hablante sale de cámara.
-- `Game` lleva el grupo (dos o tres), el guion de turnos y pausas, el destino del paseo, quién guía y quién se va. La web solo pone las palabras, miradas y gestos.
+- `Game` lleva el grupo (de dos a cuatro desde la 4.3), el guion de turnos y pausas, el destino del paseo, quién guía y quién se va. La web solo pone las palabras, miradas y gestos.
 - Los encuentros nacen al soltar a un vecino o al cruzarse afuera. Desconocidos saludan; amigos conversan más; una preocupación da lugar a acompañar; una pelea corta la charla; con hambre se despiden antes.
 - Afuera pueden pasear lado a lado o en fila, esperarse y alternar quién guía. Adentro, tras un encuentro provocado, dan unos pasos a otro punto libre de la sala que se está viendo.
 - El tercero decide una vez según cuánto conoce a cada uno: se suma, lo presentan, saluda y sigue, o no se mete. Puede irse uno y seguir los otros dos.
@@ -259,6 +259,19 @@ La regla es la misma si se acerca solo o si lo coloca el jugador. Primero compru
 3. Colocar a un tercero junto a una pareja, varias veces y con distinta confianza.
 4. Levantar a uno durante el paseo: los otros deben continuar si son dos.
 5. F5 durante una presentación y durante un paseo: no debe reiniciarse ni volver a premiar.
+
+<a id="fase-43"></a>
+## 4.3. Cámara, salida con el vecino en brazos y encuentros de hasta cuatro
+
+**Comportamiento y pruebas de aceptación en 480 × 320**
+
+1. Agarra a un vecino dentro de una casa o tienda y mantenlo en el tapete **0,8 s sin soltar**. La barra se reinicia al apartarse. Al completarla debe aparecer la isla con el mismo vecino todavía en la mano. Mover y soltar una sola vez, probar también cancelar, obstrucción, dos dedos y F5. No duplicar ni dejar a nadie dentro de un obstáculo.
+2. Con zoom, desplaza la cámara en ambas direcciones hasta que desaparezca un tejado. Su retrato tampoco se pinta ni se puede pulsar fuera de la casa.
+3. Tras **12 s sin interacción**, observar la isla: la cámara cambia de vecino o grupo cada **11 s** si hay alternativas. Cuando se cierra una ficha o se termina de colocar a alguien, lo sigue **sin temporizador**. Desplazar manualmente el mapa o volver a la isla libera ese seguimiento. Nada de recorrer la isla durante una edición, un arrastre o una ficha abierta.
+4. Seguir una conversación y un paseo: encuadrar a los participantes, no a todos los que estén cerca. Solo al seguir al grupo se ven arriba a la derecha retratos, nombres y flechas de doble punta (2, 3 y 4 vecinos: 1, 3 y 6 flechas). Al irse alguien se recalcula el grupo. Al quedarse solo, desaparece el diagrama. Comprobar nombres largos, bocadillos, bordes y guardado durante el encuentro.
+5. Verde: conocidos; amarillo: amigos y mejores amigos; rosa: interés romántico o pareja; morado apagado: expareja; rojo: pelea. Línea punteada sin vínculo conocido. Melocotón para familia y rosa intenso para matrimonio quedan reservados hasta que el núcleo distinga esos estados. No deducirlos de convivencia o noviazgo.
+6. En «Escuchar», aceptar o rechazar una petición de compañía es una respuesta al vecino. No hay botón para crear amistad o resolver una pelea. Acercarlos, presentarlos o compartir una actividad da oportunidades: la relación cambia por lo que ocurra entre ellos. Verificar también que escuchar no gaste inventario ni conceda amistad. El reposo de la ficha se anima sin avanzar el reloj.
+7. Futura ampliación: actividades con cupo propio, parentesco, bodas y más gestos. Ciclo de luz y descanso en hora peruana: **solo plan**, ver `docs/PLAN.md`.
 
 ## 5. La Fuente de los Deseos, la tienda y el progreso
 

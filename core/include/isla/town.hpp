@@ -114,6 +114,9 @@ public:
     int romance(int from, int to) const;    // 0 .. 100
     int partner(int id) const;              // -1 if single
     bool fighting(int a, int b) const;
+    bool formerPartners(int a, int b) const {
+        return valid(a,b) && pair(a,b).paidCouple && !pair(a,b).couple;
+    }
     bool sleepingHours() const { return hour_ % 24 >= 22 || hour_ % 24 < 7; }
     Want want(int id) const;
 

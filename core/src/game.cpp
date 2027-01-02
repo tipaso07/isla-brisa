@@ -176,6 +176,35 @@ bool Game::lift(int id) {
     return true;
 }
 
+bool Game::carryOutside(int id) {
+    if (id < 0 || id != lifted_ || liftRoom_ == kNoObject || !available(id) ||
+        actor(id).inside != liftRoom_) return false;
+    const Object* house = object(liftRoom_);
+    if (!house || !info(house->kind).hasDoor) return false;
+    const Point door = Map::door(*house);
+    // Reserve a real, accessible fallback on the street. Cancel, F5 and the
+    // autosave must not strand the actor on the entrance or in both scenes.
+    std::vector<Point> path;
+    for (int radius=1; radius<=3; ++radius) {
+        for (int dy=radius; dy>=-radius; --dy) {
+            const int dx=radius-std::abs(dy);
+            for (int offset : {dx,-dx}) {
+                const Point to{door.x+offset,door.y+dy};
+                if (!freeOutside(id,to) || !map_.findPath(door,to,path) ||
+                    static_cast<int>(path.size())!=radius) continue;
+                Walker& w=walkers_[id];
+                w.actor.inside=liftRoom_=kNoObject;
+                w.visit={}; w.path.clear(); w.goal=kNoObject;
+                w.outside=32; w.wait=2;
+                w.actor.pos=to;
+                sendVisitorsOut();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void Game::roomFloor(int room, const std::string& mask) {
     floorRoom_ = kNoObject;
     bodies_.clear();
@@ -409,6 +438,16 @@ void Game::leave(int id) {
 // A placed resident earns one conversation a day with someone; Town owns
 // arguments, bonds and the daily limit for spontaneous ones.
 void Game::pay(const Encounter& e, int a, int b) {
+    if (town_.fighting(a,b)) {
+        // Only a completed exchange can lead to a truce. A failed attempt
+        // consumes the same daily opportunity as a successful one.
+        auto& pair=town_.pair(a,b);
+        if (pair.chatsToday!=0) return;
+        ++pair.chatsToday;
+        const int trust=std::min(town_.friendship(a,b),town_.friendship(b,a));
+        if (random(100)<(trust>=30 ? 60 : trust<0 ? 15 : 35)) town_.reconcile(a,b);
+        return;
+    }
     if (!e.manual || town_.pair(a,b).chatsToday == 0) town_.chat(a,b);
 }
 
@@ -459,11 +498,18 @@ bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
     if (static_cast<int>(e.members.size()) >= kMaxGroup || e.member(third) ||
         (!placed && (e.asked & (1u << third)))) return false;
     e.asked |= 1u << third;
-    const int a = e.members[0].id, b = e.members[1].id;
+    int a = e.members[0].id, b = e.members[1].id;
     const auto hostile = [&](int m) {
         return town_.fighting(third,m) || town_.bond(third,m) == Bond::Enemies;
     };
-    if (hostile(a) || hostile(b)) return false;
+    // A fourth guest also knows (or may have argued with) the third.
+    // Use the most familiar host and the least familiar guest for introductions.
+    for (const auto& member : e.members) {
+        if (hostile(member.id)) return false;
+        if (town_.bond(third,member.id)>town_.bond(third,a)) a=member.id;
+        if (town_.bond(third,member.id)<town_.bond(third,b)) b=member.id;
+    }
+    if (a==b) b=e.members[1].id;
     bool intimate = false;
     for (const Beat& beat : e.script)
         intimate = intimate || beat.line == Line::Worry || beat.line == Line::Comfort ||
@@ -514,7 +560,11 @@ bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
     // Nobody talks over the sentence being said. A stroll stops for a moment.
     const bool walking = e.walking();
     if (walking) { e.script.front().ticks -= e.t; e.t = 0; }
-    const std::size_t at = walking || e.script.empty() ? 0 : 1;
+    std::size_t at = walking || e.script.empty() ? 0 : 1;
+    // Two arrivals on the same tick must not erase the first introduction.
+    for (std::size_t k=at; k<e.script.size(); ++k)
+        if (e.script[k].line==Line::Join || e.script[k].line==Line::Meet ||
+            e.script[k].line==Line::Leave) at=k+1;
     if (choice == Choice::Wave) {
         e.script.insert(e.script.begin() + at, hello.begin(), hello.end());
         return true;
@@ -725,9 +775,9 @@ void Game::settleScript(Encounter& e) {
                         {-1, Line::None, -1, 3}, {-1, Line::Farewell, -1, 0}};
         } else if (beat.line == Line::Farewell) {
             e.script.erase(e.script.begin());
-            if (e.members.size() == 3 && !e.parted && random(2) == 0) {
+            if (e.members.size() >= 3 && !e.parted && random(2) == 0) {
                 // One goes on their way; the other two stay a little longer.
-                const int going = e.members[random(3)].id;
+                const int going = e.members[random(static_cast<int>(e.members.size()))].id;
                 e.parted = true;
                 std::vector<int> stay;
                 for (const Member& m : e.members) if (m.id != going) stay.push_back(m.id);
@@ -785,8 +835,10 @@ void Game::encounterTick(Encounter& e) {
         const bool fought = town_.fighting(a,b);
         pay(e,a,b);
         if (!fought && town_.fighting(a,b)) e.script = {{b, Line::TenseReply, -1, 2}};
-    } else if (now.line == Line::Meet && now.who == e.members.back().id && now.about >= 0) {
-        pay(e,now.who,now.about);
+    } else if (now.line == Line::Meet && now.about >= 0 && e.member(now.about) && now.who > -1) {
+        // Only the newcomer's reply, not both halves of the introduction.
+        if (e.script.size()<2 || e.script[1].line!=Line::Meet || e.script[1].about!=now.who)
+            pay(e,now.who,now.about);
     } else if (now.line == Line::Join && now.about >= 0) {
         pay(e,now.who,now.about);
     }
@@ -974,7 +1026,6 @@ Result Game::undo() { return after(map_.undo(actors())); }
 
 bool Game::feed(int id, int food) { return after(town_.serve(id, food)); }
 bool Game::solveWorry(int id) { return after(town_.solveWorry(id)); }
-bool Game::reconcile(int a, int b) { return after(town_.reconcile(a, b)); }
 bool Game::travel(int id) {
     if (!town_.travel(id)) return false;
     if (id == lifted_) lifted_ = -1;
@@ -989,7 +1040,12 @@ bool Game::travel(int id) {
     return true;
 }
 bool Game::answerConfession(int a, int b, bool yes) { return after(town_.answerConfession(a, b, yes)); }
-bool Game::answerBreakup(int a, int b, bool keep) { return after(town_.answerBreakup(a, b, keep)); }
+bool Game::answerBreakup(int a, int b, bool encourage) {
+    if (!town_.breakupPending(a,b)) return false;
+    const int trust = std::min(town_.friendship(a,b), town_.friendship(b,a));
+    const int chance = (trust<0 ? 15 : 45) + (encourage ? 15 : 0);
+    return after(town_.answerBreakup(a,b,random(100)<chance));
+}
 
 std::string Game::save() const {
     Writer out;

@@ -326,6 +326,14 @@ static void indoorPlacement() {
     CHECK(g.canDrop(i,{160,160}));
     g.roomBody(1-i,{183,160});
     CHECK(!g.canDrop(i,{160,160}));
+    Game exit=g;
+    CHECK(!exit.carryOutside(1-i));
+    CHECK(exit.carryOutside(i) && exit.lifted()==i && exit.actor(i).inside==kNoObject);
+    const Point street=exit.actor(i).pos;
+    CHECK(exit.canDrop(i,street) && !exit.carryOutside(i));
+    Game resume;
+    CHECK(resume.load(exit.save()) && resume.lifted()==-1 && resume.actor(i).pos==street);
+    CHECK(!exit.drop(i,street,false) && exit.actor(i).inside==kNoObject);
     CHECK(!g.drop(i,{160,160},true) && g.actor(i).inside==room);
     CHECK(g.lift(i) && g.drop(i,{96,160},true) && g.actor(i).inside==room);
     CHECK(g.lift(i));
@@ -613,7 +621,53 @@ static void placement() {
     CHECK(g.lifted()==-1 && !g.drop(0,target,true));
 }
 
+// Offering help is not an outcome. Only the reply can end a quarrel,
+// and replaying a manual meeting cannot reroll the daily result.
+static void peacefulIntroductions() {
+    int truces=0;
+    for (int seed=1; seed<=40; ++seed) {
+        Game g=gathering(seed);
+        Access::quarrel(g,0,1);
+        Access::pair(g,0,1,true);
+        CHECK(g.town().fighting(0,1) && has(g,0,Game::Line::TenseReply));
+        playOut(g);
+        if (!g.town().fighting(0,1)) { ++truces; continue; }
+        Access::place(g,0,{9,13}); Access::place(g,1,{10,13});
+        Access::pair(g,0,1,true);
+        playOut(g);
+        CHECK(g.town().fighting(0,1));
+    }
+    CHECK(truces>0 && truces<40);
+}
+
+static void fourthGuest() {
+    int accepted=0;
+    for (int seed=1;seed<=36;++seed) {
+        Game g=gathering(seed);
+        CHECK(g.addCharacter({"Luz"})==3 && g.addCharacter({"Rui"})==4);
+        Access::place(g,2,{10,14}); Access::place(g,3,{9,14}); Access::place(g,4,{9,15});
+        for (int i=0;i<4;++i)
+            for (int j=0;j<i;++j) Access::know(g,i,j,70);
+        Access::pair(g,0,1,true);
+        if (!Access::join(g,2,{10,14},true) || has(g,2,Game::Line::Wave)) continue;
+        Game blocked=g;
+        Access::quarrel(blocked,2,3);
+        CHECK(!Access::join(blocked,3,{9,14},true));
+        CHECK(Access::join(g,3,{9,14},true));
+        CHECK(g.encounter(0)->members.size()==4 && g.encounter(3)==g.encounter(0));
+        CHECK(!Access::join(g,4,{9,15},true));
+        Game restored;
+        CHECK(restored.load(g.save()) && restored.encounter(0)->members.size()==4);
+        CHECK(g.lift(1) && g.encounter(3)->members.size()==3);
+        if (!has(restored,3,Game::Line::Wave)) ++accepted;
+        playOut(restored);
+    }
+    CHECK(accepted>0);
+}
+
 int main() {
+    peacefulIntroductions();
+    fourthGuest();
     placement();
     indoorPlacement();
     arrangedMeetings();

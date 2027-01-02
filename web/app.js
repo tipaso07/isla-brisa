@@ -43,7 +43,7 @@ function read(pointer) {
 }
 let noticeTimer;
 const say = text => {
-  if (playing && visiting()) { $('reply').textContent = text; return; }
+  if (playing && visiting()) { feedback(text); return; }
   $('msg').textContent = text;
   if (typeof window !== 'undefined' && window.setTimeout) {
     window.clearTimeout(noticeTimer);
@@ -207,10 +207,12 @@ function track(advanced) {
     moves[i] = { entering, x: p.x, y: p.y, fromX: walking ? m.x : p.x, fromY: walking ? m.y : p.y, outdoors, facing: m.facing };
   });
 }
+// All four layers include the six standing frames before the walk row.
+const idleFrame=()=>Math.floor(performance.now()/230)%6;
 function sprite(p, x, y, facing, walking) { // x, y: top-left of the 32x32 cell
   const image = sheetOf(p);
   if (image) {
-    const frame = walking ? Math.floor(performance.now() / 110) % 6 : 0;
+    const frame = walking ? Math.floor(performance.now() / 110) % 6 : idleFrame();
     ctx.drawImage(image, (FACING[facing] * 6 + frame) * 16, walking ? 64 : 32, 16, 32, x, y - 32, 32, 64);
   } else {
     rect(x + 11, y + 17, 10, 11, shirt(p)); rect(x + 11, y + 28, 4, 3, '#333'); rect(x + 17, y + 28, 4, 3, '#333');
@@ -340,11 +342,15 @@ function balloons() {
   const out = [];
   state.objects.forEach(([id, kind, ox, oy]) => {
     const it = itemOf(kind);
+    const image=spriteOf(id,kind), base=(oy+it[5]-cam.y)*T;
+    const roof=base-(image ? image.height*2 : it[5]*T);
+    // The portrait and its hit box disappear with the actual roof, never stick to the viewport.
+    if (roof < Math.max(0,-cam.y*T) || roof-28 >= HEIGHT/zoom) return;
     state.people.map((p, who) => ({ p, who })).filter(e => e.p.inside === id && !atDoor(e.who)).forEach((e, i, all) => out.push({
       house: id, who: e.who, p: e.p, x: (ox - cam.x) * T + it[4] * T / 2 - all.length * 14 + i * 28,
-      y: Math.max(Math.max(0, -cam.y * T), (oy + it[5] - cam.y) * T - (spriteOf(id, kind) ? spriteOf(id, kind).height * 2 : it[5] * T) - 28) }));
+      y: Math.max(0,-cam.y*T,roof-28) }));
   });
-  return out;
+  return out.filter(b=>b.x+26>0 && b.x<WIDTH/zoom && b.y+28>0 && b.y<HEIGHT/zoom);
 }
 // Keeps the camera on the island (centred if the view is larger) and on whole pixels.
 function clampCam() {
@@ -353,6 +359,7 @@ function clampCam() {
   cam = { x: snap(fit(cam.x, state.w, viewW())), y: snap(fit(cam.y, state.h, viewH())) };
 }
 function setZoom(step, focus = {x: WIDTH / 2, y: HEIGHT / 2}) {
+  userInput(true);
   if (lift) return;
   if (inside >= 0) return;
   const stops = zoomStops();
@@ -695,6 +702,7 @@ function encounterText(i) {
   if (e.line===6) return pick(SMALL_TALK[p.group] || SMALL_TALK[0]);
   if (e.line===12) {
     const listener=state.people[e.with.find(id=>id!==e.about)];
+    if (e.with.length>2 && about) return 'Les presento a '+about.name+'.';
     const who=about.gender===0 ? 'ella es ' : about.gender===1 ? 'él es ' : 'te presento a ';
     return `${listener.name}, ${who}${about.name}.`;
   }
@@ -801,6 +809,7 @@ function drawSpeech(scale) {
   ctx.setTransform(2, 0, 0, 2, 0, 0);
   ctx.font = 'bold 11px Isla, monospace'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
   const avoid = controlRects();
+  if (panelGroup.length>=2) avoid.push({l:354,t:4,r:475,b:panelGroup.length===2?49:103});
   // Never over anybody's face.
   for (const v of visiblePeople)
     avoid.push({ l: (v.x + 7) * scale, r: (v.x + 25) * scale,
@@ -895,11 +904,179 @@ function personAt(x, y) {
   return -1;
 }
 
+// One camera for the world, never the camera used to paint the resident card.
+// A pinned actor survives inactivity. Manual navigation gives the island back.
+const IDLE_VIEW = 12000, TOUR_SHOT = 11000;
+const watch = {id:-1, pinned:false, last:0, change:0, frame:0};
+let panelGroup = [];
+function userInput(release=false) {
+  watch.last=performance.now();
+  if (release || !watch.pinned) {
+    watch.id=-1; watch.pinned=false; watch.frame=0;
+    panelGroup=[];
+  }
+}
+function follow(id) {
+  userInput(true);
+  if (!state.people[id] || state.people[id].away) return;
+  watch.id=id; watch.pinned=true;
+}
+function party(id) {
+  const p=state.people[id], room=p.inside;
+  if (p.encounter) return [id,...p.encounter.with].filter(i=>{
+    const q=state.people[i];
+    return q && !q.away && q.inside===room && q.encounter && (i===id || q.encounter.with.includes(id));
+  }).slice(0,4).sort((a,b)=>a-b);
+  // The autonomous host/guest greeting is not a map encounter.
+  if (room>=0) {
+    const guest=state.people.findIndex((q,i)=>q.inside===room && !q.away &&
+      q.visit && q.visit.host!==i && (i===id || q.visit.host===id));
+    if (guest>=0) {
+      const host=state.people[guest].visit.host;
+      if (state.people[host]?.inside===room && !state.people[host].away) return [host,guest];
+    }
+  }
+  return [id];
+}
+function updateWatch() {
+  const now=performance.now();
+  panelGroup=[];
+  if (lift || drag || fingers.size || toolsOpen || mode!=='mirar' || editing ||
+      pausedAt!==null || plan || origin || zone() || document.hidden) {
+    watch.last=now; watch.frame=0;
+    return;
+  }
+  if (watch.id>=0 && (!state.people[watch.id] || state.people[watch.id].away)) userInput(true);
+  if (!watch.pinned) {
+    if (now-watch.last<IDLE_VIEW) return;
+    if (watch.id<0 || now>=watch.change) {
+      const old=watch.id<0 ? [] : party(watch.id);
+      for(let n=1;n<=state.people.length;n++){
+        const candidate=(watch.id+n)%state.people.length;
+        if (!state.people[candidate].away && !old.includes(candidate)) {
+          watch.id=candidate; watch.frame=0; break;
+        }
+      }
+      watch.change=now+TOUR_SHOT;
+    }
+  }
+  if (watch.id<0) return;
+  const p=state.people[watch.id], ids=party(watch.id);
+  const room=atDoor(watch.id) ? -1 : p.inside;
+  if (room!==inside) {
+    leaveRoom(); inside=room; watch.frame=0;
+  }
+  if (ids.length>1) panelGroup=ids;
+  if (room>=0) return; // Whole room fits at native resolution.
+  const t=Math.min(1,Math.max(0,(now-tickedAt)/STEP));
+  const points=ids.map(i=>{
+    const q=state.people[i], m=moves[i];
+    return [m.fromX+(q.x-m.fromX)*t+.5,m.fromY+(q.y-m.fromY)*t];
+  });
+  const xs=points.map(v=>v[0]),ys=points.map(v=>v[1]);
+  const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+  // Leave the right quarter clear for the social diagram on wide gatherings.
+  if (ids.length>1) {
+    while ((right-left+2>viewW()*.74 || bottom-top+3>viewH()) && zoom>overview(state))
+      zoom=zoomStops().filter(z=>z<zoom).pop() ?? overview(state);
+  }
+  const dt=watch.frame ? Math.min(90,Math.max(0,now-watch.frame)) : 0;
+  watch.frame=now;
+  const ease=dt ? 1-Math.exp(-dt/130) : 1;
+  const fx=(left+right)/2 - viewW()*(ids.length>1 ? .40 : .5);
+  const fy=(top+bottom)/2 - viewH()*.5;
+  cam.x+=(fx-cam.x)*ease;
+  cam.y+=(fy-cam.y)*ease;
+}
+
+// Logical screen pixels. This diagram is observational, never a hit target.
+const LINK_COLOURS = {
+  known:'#40d36d', friend:'#ffd842', family:'#ffb383', love:'#ff87be',
+  married:'#ef2696', former:'#a188b4', fight:'#ff5659', unknown:'#90a5af'
+};
+function linkKind(pair) {
+  if (!pair) return 'unknown';
+  if (pair.fight) return 'fight';
+  if (pair.family) return 'family';
+  if (pair.married) return 'married';
+  if (pair.bond===5) return 'love';
+  if (pair.ex) return 'former';
+  if (pair.crush || pair.confess>=0) return 'love';
+  if (pair.bond>=3) return 'friend';
+  return pair.bond===2 ? 'known' : 'unknown';
+}
+function groupLayout(ids) {
+  if (ids.length<2) return null;
+  const spots=[[25,18],[95,18]];
+  if (ids.length===3) spots.push([60,72]);
+  if (ids.length===4) spots.push([25,72],[95,72]);
+  const edges=[];
+  for(let j=1;j<ids.length;j++) for(let i=0;i<j;i++){
+    const a=ids[i], b=ids[j], rel=state.pairs.find(p=>(p.a===a&&p.b===b)||(p.b===a&&p.a===b));
+    edges.push({i,j,kind:linkKind(rel)});
+  }
+  return {spots,edges};
+}
+// Short two-headed pixel arrows. A dotted thread means not acquainted yet.
+function linkArrow(from,to,kind) {
+  const [x,y]=from, dx=to[0]-x,dy=to[1]-y;
+  const steps=Math.max(Math.abs(dx),Math.abs(dy)), u=dx/steps,v=dy/steps;
+  const dark='#132632',colour=LINK_COLOURS[kind];
+  const lo=dy ? 23 : 16, hi=steps-16;
+  function mark(k,d,size,ink) {
+    rect(Math.round(x+k*u-d*v)-size,Math.round(y+k*v+d*u)-size,2*size+1,2*size+1,ink);
+  }
+  for(const rim of [1,0]){
+    const paint=rim?dark:colour;
+    for(let k=lo;k<=hi;k++) {
+      if(kind==='unknown' && (k-lo)%5>1) continue;
+      mark(k,0,rim+(kind==='unknown'?0:1),paint);
+    }
+    if(kind!=='unknown') for(let d=0;d<5;d++)for(const side of [-1,1]){
+      mark(lo+d,d*side,rim,paint);mark(hi-d,d*side,rim,paint);
+    }
+  }
+}
+function socialOverlay() {
+  if (panelGroup.length<2 || visiting() || lift || toolsOpen || editing) return;
+  const {spots,edges}=groupLayout(panelGroup);
+  const l=WIDTH/2-126,t=5,w=120,h=spots.length===2?43:97;
+  ctx.save();ctx.setTransform(2,0,0,2,0,0);
+  ctx.imageSmoothingEnabled=false;
+  rect(l+2,t,w-4,h,'#132e39df');rect(l,t+2,2,h-4,'#132e39df');rect(l+w-2,t+2,2,h-4,'#132e39df');
+  rect(l+3,t,w-6,1,'#b4e4d9');
+  for(const edge of edges) {
+    const a=spots[edge.i], b=spots[edge.j];
+    linkArrow([l+a[0],t+a[1]],[l+b[0],t+b[1]],edge.kind);
+  }
+  ctx.font='bold 10px Isla, monospace';ctx.textAlign='center';ctx.textBaseline='alphabetic';
+  const speaker=state.people[watch.id].encounter?.speaker;
+  spots.forEach(([x,y],k)=>{
+    const id=panelGroup[k], p=state.people[id];
+    x+=l;y+=t;
+    rect(x-14,y-14,28,28,id===speaker?'#fff19c':'#355c69');
+    rect(x-12,y-12,24,24,'#78aa7c');
+    portrait(ctx,p,x-12,y-12,24);
+    let name=p.name;
+    const length=v=>ctx.measureText(v)?.width || v.length*6;
+    if (length(name)>46) {
+      while (name.length>1 && length(name+'…')>46) name=name.slice(0,-1);
+      name+='…';
+    }
+    const half=Math.ceil(length(name)/2)+2;
+    rect(x-half,y+13,2*half,11,'#142f3b');
+    ctx.fillStyle='#fff4cb';ctx.fillText(name,x,y+22);
+  });
+  ctx.restore();
+}
+
 function draw() {
   checkLift();
+  updateWatch();
   if (lift?.up && inside < 0 && lift.source==='pointer') scrollCarry(lift);
   drawScene();
   paintCarry();
+  socialOverlay();
 }
 function drawScene() {
   visiblePeople.length = 0;
@@ -963,6 +1140,7 @@ function centerOn(p) {
   cam = { x: p.x - viewW() / 2, y: p.y - viewH() / 2 };
 }
 function goTo(i) {
+  follow(i);
   const p = state.people[i];
   selected = i; mode = 'mirar';
   if (p.away) { inside = -1; say(`${p.name} está de viaje.`); }
@@ -972,7 +1150,7 @@ function goTo(i) {
 // The corner has one place: the three buttons, or the tray that replaces them.
 let toolsOpen = false, tray = null, category = null, listShown = '';
 function show(open, what = null, group = null) {
-  if (open) cancelLift();
+  userInput();
   if (open) cancelLift();
   mapControl = false;
   resetPlan(); mode = 'mirar';
@@ -1272,7 +1450,7 @@ $('store').onclick = () => {
   if (save()) { say('Partida guardada.'); show(false); }
   else say('No se pudo guardar. Revisa el espacio del navegador y vuelve a intentar.');
 };
-$('exitRoom').onclick = () => { leaveRoom(); show(false); renderView(); };
+$('exitRoom').onclick = () => { userInput(true); leaveRoom(); show(false); renderView(); };
 $('hud').onclick = () => { show(false); $('journal').hidden = false; };
 $('closeBook').onclick = () => { $('journal').hidden = true; };
 $('pencil').onclick = () => { leaveRoom(); show(true, 'edit'); renderView(); };
@@ -1282,9 +1460,9 @@ function thought(p) {
   if (here && here.room === inside && here.line) return here.line;
   if (p.away) return '¡Cuánto tendré que contar cuando vuelva!';
   if (p.encounter) return 'Estaba en plena charla.';
-  if (p.worried) return 'Hay algo que me preocupa. ¿Me escuchas?';
+  if (p.worried) return 'Algo me preocupa… ¿Tienes un minuto?';
   if (p.hunger >= 60) return 'Me está sonando la barriga…';
-  if (p.happiness < 40) return 'Me vendría bien un poco de compañía.';
+  if (p.happiness < 40 && !heard.has(companyKey(state.people.indexOf(p)))) return 'Me vendría bien un poco de compañía…';
   if (state.hour % 24 >= 22 || state.hour % 24 < 7) return 'Ya me está dando sueño.';
   if (p.inside >= 0) {
     const kind = state.objects.find(o => o[0] === p.inside)?.[1];
@@ -1311,6 +1489,7 @@ function switchPage(next = '') {
   $('pickList').scrollTop = 0;
 }
 function closeVisit() {
+  follow(selected);
   selected = -1; switchPage(); renderView();
 }
 
@@ -1383,7 +1562,8 @@ function drawVisitor() {
   visitBackground(p);
   const c = $('fullBody').getContext('2d');
   const sheet = sheetOf(p);
-  const pose = [selected,p.look,p.outfit,!!sheet].join('/');
+  const frame=idleFrame();
+  const pose=[selected,p.look,p.outfit,JSON.stringify(p.face),!!sheet,frame].join('/');
   if (pose === idlePose) return;
   idlePose = pose;
   c.imageSmoothingEnabled = false;
@@ -1393,19 +1573,23 @@ function drawVisitor() {
     c.fillRect(x,y,w,4);
   if (sheet) {
     // Exactly six screen pixels for each source pixel at 480 x 320.
-    c.drawImage(sheet, 18 * 16, 32, 16, 32, 32, 0, 96, 192);
+    c.drawImage(sheet, (18+frame)*16, 32, 16, 32, 32, 0, 96, 192);
   } else {
     const previous = ctx;
     ctx = c;
-    try { ctx.save(); ctx.scale(4,4); sprite(p,4,16,'down',false); ctx.restore(); }
+    try { ctx.save(); ctx.translate(0,frame===2||frame===3?-4:0); ctx.scale(4,4); sprite(p,4,16,'down',false); ctx.restore(); }
     finally { ctx = previous; }
   }
 }
 const level = (value, words) => words[value < 35 ? 0 : value < 65 ? 1 : 2];
+const heard = new Set();
+const issueKey=x=>Math.floor(state.hour/24)+':'+x.a+':'+x.b;
+const companyKey=i=>Math.floor(state.hour/24)+':alone:'+i;
+const lonely=(p,i)=>p.worried || (p.happiness<40 && !heard.has(companyKey(i)));
 const needsYou = () => {
-  const pair = state.pairs.find(x => x.fight || x.confess >= 0 || x.breakup);
+  const pair = state.pairs.find(x => (x.fight && !heard.has(issueKey(x))) || x.confess >= 0 || x.breakup);
   if (pair) return pair.confess >= 0 ? pair.confess : pair.a;
-  return state.people.findIndex(p => p.worried && !p.away);
+  return state.people.findIndex((p,i) => !p.away && lonely(p,i));
 };
 // Rebuilt only when what it shows changes, so taps are not lost.
 // Compact pixel icons. All symbols use integer canvas coordinates; no emoji fonts.
@@ -1610,6 +1794,11 @@ function panel() {
     refresh(); save(); feedback(typeof message === 'function' ? message() : message);
   };
   if (p.away || !page) return;
+  if (page === 'Respuesta') {
+    $('drawerTitle').textContent='Te escucho';
+    option('Volver al juego',closeVisit);
+    return;
+  }
   option('‹ Volver', backVisit);
   const withIcon = picture => row.children[row.children.length-1].append(picture);
   const menuFoods = FOODS.concat(state.recipes);
@@ -1685,19 +1874,40 @@ function panel() {
   if (row.children.length === 1) feedback('No hay más artículos disponibles hoy.');
 }
 // Worries and quarrels are answered only when a neighbour asks for help.
+// The player can offer company, not choose a friend or clear a quarrel.
 function eventButtons(p, act) {
-  if (p.worried) act('Escuchar', () => api.isla_worry(selected));
+  const clash=state.pairs.find(x=>x.fight && (x.a===selected || x.b===selected));
+  if (clash ? !clash.breakup && !heard.has(issueKey(clash)) : lonely(p,selected)) {
+    const other=clash && state.people[clash.a===selected ? clash.b : clash.a];
+    $('thought').textContent=other
+      ? 'Discutí con '+other.name+'. ¿Crees que podríamos hablar?'
+      : 'Me siento sin compañía. ¿Me presentas a alguien?';
+    const answer=yes=>{
+      const id=selected;
+      heard.add(clash ? issueKey(clash) : companyKey(id));
+      if (p.worried && !other) {
+        api.isla_worry(id); // Listening can lift spirits, never edit a bond.
+        refresh(); save();
+      }
+      switchPage('Respuesta');
+      renderView();
+      $('thought').textContent=yes ? '¡Gracias por escucharme!' : 'Está bien, gracias por escucharme.';
+      feedback(yes ? 'Si nos acercas, podemos conversar.' : 'Me tomaré un tiempo.');
+    };
+    act('No creo que sea buena idea.',()=>answer(false),true);
+    act('No te preocupes, '+p.name+'. Yo me encargo.',()=>answer(true),true);
+    return;
+  }
   state.pairs.filter(x => x.a === selected || x.b === selected).forEach(x => {
     const other = state.people[x.a === selected ? x.b : x.a].name;
-    if (x.fight) act(`Amistar con ${other}`, () => api.isla_reconcile(x.a, x.b));
     if (x.confess >= 0) {
       const from = x.confess, to = from === x.a ? x.b : x.a, who = state.people[from].name;
       act(`Animar a ${who}`, () => api.isla_confession(from, to, 1));
       act(`Que ${who} espere`, () => api.isla_confession(from, to, 0));
     }
     if (x.breakup) {
-      act(`Ayudar con ${other}`, () => api.isla_breakup(x.a, x.b, 1));
-      act('Dejar que terminen', () => api.isla_breakup(x.a, x.b, 0));
+      act(`¿Y si hablas con ${other}?`, () => api.isla_breakup(x.a, x.b, 1));
+      act('Tómate tu tiempo.', () => api.isla_breakup(x.a, x.b, 0));
     }
   });
 }
@@ -1789,14 +1999,15 @@ $('confirmPlan').onclick = () => {
   resetPlan(); refresh(); save();
 };
 function tap(tx, ty, px, py) {
+  userInput(true);
   if (inside >= 0) {
     const who = personAt(px, py);
-    if (onMat(px, py)) leaveRoom();
+    if (onMat(px, py)) { leaveRoom(); userInput(true); }
     else if (who >= 0) selected = who;
     return renderView();
   }
   const x = Math.floor(px / T + cam.x), y = Math.floor(py / T + cam.y);
-  const hit = mode === 'mirar' && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
+  const hit = mode === 'mirar' && !toolsOpen && balloons().find(b => px >= b.x && px < b.x + 26 && py >= b.y && py < b.y + 28);
   if (hit) { selected = hit.who; inside = hit.house; return renderView(); }
   if (x < 0 || y < 0 || x >= state.w || y >= state.h) return;
   if (mode !== 'mirar') return propose(x,y);
@@ -1818,6 +2029,7 @@ function pressResident(source, p, id = null) {
   if (lift || !canLift()) return false;
   const i = hitAt(p);
   if (i < 0 || state.people[i]?.inside!==inside || state.people[i].away) return false;
+  userInput();
   lastGround = null;
   lift = {i,source,id,room:inside,p:{...p},at:performance.now(),up:false};
   return true;
@@ -1844,7 +2056,8 @@ function checkLift() {
   if (!a) return;
   const p = state.people[a.i];
   if (!canLift() || inside !== a.room || !p || p.away || p.inside !== a.room) return cancelLift();
-  if (a.up || performance.now()-a.at < LONG_PRESS) return;
+  if (a.up) return checkExit(a);
+  if (performance.now()-a.at < LONG_PRESS) return;
   if (a.room>=0 && indoor.get(a.i)?.leaving) return cancelLift();
   if (!pressedBody(a)) return cancelLift();
   if (!beginCarry(a)) {
@@ -1857,17 +2070,43 @@ function checkLift() {
   drag = null;
   pointCursor(false);
 }
+const EXIT_HOLD = 800;
+const overExit = a => a.room>=0 && onMat(a.p.x/2,a.p.y/2);
+function moveHand(p) {
+  if (p.x!==lift.p.x || p.y!==lift.p.y) lift.justExited=false;
+  lift.p=p;
+  if (!overExit(lift)) { lift.onExit=null; lift.blocked=false; }
+  else lift.onExit ??= performance.now();
+}
+function checkExit(a) {
+  if (!overExit(a)) { a.onExit=null; return; }
+  const now=performance.now();
+  a.onExit ??= now;
+  if (now-a.onExit<EXIT_HOLD || a.blocked) return;
+  if (!api.isla_carry_out?.(a.i)) {
+    a.blocked=true;
+    return say('La salida está ocupada. Prueba otra vez.');
+  }
+  // No synthetic pointer-up or second grab. Keep capture and the input source.
+  indoor.delete(a.i);
+  leaveRoom();
+  a.room=-1; a.preview=null;
+  a.scrollAt=now; a.justExited=true;
+  refresh();
+  centerOn(state.people[a.i]); clampCam(); save();
+}
 function releaseLift(source) {
   if (lift?.source !== source) return false;
   checkLift();
   const a = lift;
   lift = drag = lastGround = null;
+  if (a?.up) userInput();
   if (!a) return true;
   if (a.up) {
     pointCursor(source !== 'pointer');
     endCarry(a,true);
   } else if (inside>=0 && onMat(a.p.x/2,a.p.y/2)) {
-    leaveRoom();renderView();
+    userInput(true);leaveRoom();renderView();
   } else if (hitAt(a.p) === a.i) {
     selected = a.i;
     renderView();
@@ -1876,6 +2115,7 @@ function releaseLift(source) {
   return true;
 }
 function input(key, source) {
+  userInput(!!directions[key] || key==='Back' && !visiting() && !zone());
   if (lift) {
     if (key==='Back') return cancelLift();
     if (source!==lift.source || !directions[key]) return;
@@ -1895,6 +2135,7 @@ function carryTarget(a) {
   return {x:snap(a.p.x),y:snap(a.p.y)};
 }
 function scrollCarry(a) {
+  if (a.justExited) return;
   const now=performance.now(), dt=Math.min(50,now-a.scrollAt);
   a.scrollAt = now;
   const edge=(n,limit)=> Math.min(0,n-56)+Math.max(0,n-limit+56);
@@ -1916,7 +2157,8 @@ function paintCarry() {
     rect(x+2,y+2,Math.min(28,Math.floor(28*elapsed/LONG_PRESS)),4,'#56ce95');
     return;
   }
-  const target=carryTarget(a), ok=canDrop(a,target);
+  const exiting=overExit(a);
+  const target=carryTarget(a), ok=!exiting && canDrop(a,target);
   const x=inside<0 ? Math.round((target.x-cam.x)*T) : target.x;
   const y=inside<0 ? Math.round((target.y-cam.y)*T) : target.y;
   const ink='#253444', rim=ok?'#92ffae':'#ff8269';
@@ -1927,6 +2169,10 @@ function paintCarry() {
     if (ok) for(const i of [0,1]) for(const j of [0,1]) {
       rect(x+i*24-d,y+j*29-d,8+2*d,3+2*d,colour);
       rect(x+i*29-d,y+j*24-d,3+2*d,8+2*d,colour);
+    } else if (exiting) {
+      const wait=Math.max(0,performance.now()-(a.onExit??performance.now()));
+      rect(MAT.x-d,MAT.y-d,MAT.w+2*d,8+2*d,d ? ink : '#fff6c5');
+      if (!d) rect(MAT.x+2,MAT.y+2,Math.floor((MAT.w-4)*Math.min(1,wait/EXIT_HOLD)),4,a.blocked?rim:'#3ec9a0');
     } else for(let k=-3;k<=3;k++) for(const sign of [-1,1])
       rect(x+14+k*3-d,y+14+sign*k*3-d,4+2*d,4+2*d,colour);
   }
@@ -1976,6 +2222,7 @@ function endCarry(a,commit) {
     Object.assign(b,{cell:y/ROOM_STEP*ROOM_COLS+x/ROOM_STEP,next:null,x,y,
       spot:-1,moving:false,facing:'down',rest:1.5,yielding:false,greeting:null});
   }
+  if (placed && commit) follow(a.i);
   refresh();save();
 }
 
@@ -1989,6 +2236,7 @@ canvas.onpointerdown = e => {
   // A tap outside only closes the menu, unless a material or the eraser is in hand.
   if (toolsOpen && mode === 'mirar') { lastGround = null; show(false); return; }
   pointCursor(false);
+  userInput();
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, point(e));
   if (fingers.size >= 2) {
@@ -2004,7 +2252,7 @@ canvas.onpointerdown = e => {
 canvas.onpointermove = e => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, point(e));
   if (lift?.up && lift.source==='pointer' && lift.id===e.pointerId) {
-    lift.p=point(e);
+    moveHand(point(e));
     if (e.buttons > 1) cancelLift();
     return;
   }
@@ -2019,7 +2267,7 @@ canvas.onpointermove = e => {
     if (lift) lift=null;
     drag.moved = true;
   }
-  if (drag.moved) lastGround = null;
+  if (drag.moved) { userInput(true); lastGround=null; }
   if (drag.moved && inside < 0) { cam = { x: drag.cx - (p.x - drag.x) / (T * zoom), y: drag.cy - (p.y - drag.y) / (T * zoom) }; draw(); }
 };
 canvas.onpointerup = e => {
@@ -2028,7 +2276,7 @@ canvas.onpointerup = e => {
     const p=point(e);
     if ((e.button != null && e.button!==0) || p.x<0 || p.y<0 || p.x>=WIDTH || p.y>=HEIGHT ||
         (!lift.up && Math.hypot(p.x-lift.p.x,p.y-lift.p.y)>SLOP)) return cancelLift();
-    if (lift.up) lift.p=p;
+    if (lift.up) moveHand(p);
     return releaseLift('pointer');
   }
   if ((e.button == null || e.button === 0) && drag && drag.id === e.pointerId && !drag.moved && !fingers.size) {
@@ -2065,7 +2313,7 @@ function moveCursor(dx,dy) {
     if (inside < 0) cam[axis] += (p - cursor[axis]) / size;
   }
   shift('x',dx,WIDTH); shift('y',dy,HEIGHT);
-  if (lift?.up) lift.p={...cursor};
+  if (lift?.up) moveHand({...cursor});
   draw(); pointCursor(!lift?.up);
   if (plan) hitCursor();
 }
@@ -2246,6 +2494,7 @@ function command(key) {
     if (p.away) return say(`${p.name} está de viaje.`);
     leaveRoom();
     show(false);
+    userInput(true);
     centerOn(p);
     renderView();
   } else {
@@ -2319,6 +2568,8 @@ function shortcut(key) {
 }
 if (typeof window !== 'undefined') {
   // F5 can arrive between two autosaves, right after moving the camera.
+  for (const kind of ['pointerdown','keydown','wheel','click'])
+    window.addEventListener(kind,()=>userInput(),true);
   window.addEventListener('pagehide', () => { cancelLift(); if (playing) save(); });
   window.addEventListener('blur', () => {
     cancelLift(); fingers.clear(); drag=null; held='';
@@ -2462,6 +2713,7 @@ function creator() {
   };
 }
 function play(stored = null) {
+  heard.clear(); userInput(true);
   indoor.clear(); drawnRoom = -1;
   $('create').hidden = true; $('game').hidden = false;
   refresh(false, stored);

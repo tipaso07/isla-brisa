@@ -77,6 +77,7 @@ API(isla_room_frame) void isla_room_frame() { game->clearBodies(); }
 API(isla_restored_cell) int isla_restored_cell() { return game->restoredCell(); }
 API(isla_room_body) void isla_room_body(int id, int x, int y) { game->roomBody(id,{x,y}); }
 API(isla_lift) int isla_lift(int id) { return game->lift(id); }
+API(isla_carry_out) int isla_carry_out(int id) { return game->carryOutside(id); }
 API(isla_lifted) int isla_lifted() { return game->lifted(); }
 API(isla_can_drop) int isla_can_drop(int id, int x, int y) { return game->canDrop(id,{x,y}); }
 API(isla_drop) int isla_drop(int id, int x, int y, int commit) { return game->drop(id,{x,y},commit!=0); }
@@ -132,7 +133,6 @@ API(isla_profile) int isla_profile(int id) {
     return in.ok() && in.done() && game->editProfile(id, p, face);
 }
 API(isla_worry) int isla_worry(int id) { return game->solveWorry(id); }
-API(isla_reconcile) int isla_reconcile(int a, int b) { return game->reconcile(a, b); }
 API(isla_confession) int isla_confession(int a, int b, int yes) { return game->answerConfession(a, b, yes); }
 API(isla_breakup) int isla_breakup(int a, int b, int keep) { return game->answerBreakup(a, b, keep); }
 API(isla_save) const char* isla_save() { return reply(game->save()); }
@@ -225,6 +225,8 @@ API(isla_state) const char* isla_state() {
             if (s.back() != '[') s += ',';
             const int confess = t.confessionPending(i, j) ? i : t.confessionPending(j, i) ? j : -1;
             s += "{\"a\":" + num(i) + ",\"b\":" + num(j) + ",\"bond\":" + num(static_cast<int>(t.bond(i, j))) +
+                 ",\"ex\":" + num(t.formerPartners(i,j)) +
+                 ",\"crush\":" + num(t.romance(i,j)>=30 || t.romance(j,i)>=30) +
                  ",\"fight\":" + num(t.fighting(i, j)) + ",\"confess\":" + num(confess) +
                  ",\"breakup\":" + num(t.breakupPending(i, j)) + "}";
         }

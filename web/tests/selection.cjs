@@ -722,7 +722,14 @@ test('el aviso de pelea se atiende desde su propia pantalla',()=>{
   g.run('refresh(); renderView()');
   el.alert.onclick();
   assert.equal(g.run('page'),'Aviso');
-  assert.deepEqual(el.social.children.map(b=>b.text),['Amistar con Vecino 1']);
+  assert.equal(el.social.children.length,2);
+  assert.match(el.social.children[0].text,/No creo/);
+  assert.match(el.social.children[1].text,/Vecino 0/);
+  el.social.children[1].onclick();
+  assert.equal(g.run('page'),'Respuesta');
+  assert.match(el.thought.textContent,/Gracias/);
+  assert.equal(g.data.pairs[0].fight,true);
+  assert.equal(g.run('needsYou()'),-1);
 });
 
 test('el reloj se detiene mientras se edita desde la bandeja',()=>{
@@ -1146,4 +1153,81 @@ test('una frase larga ocupa dos líneas dentro del ancho visible', () => {
   const g = game();
   const lines = g.run("wrapSpeech('Me alegra muchísimo que hayas venido a verme')");
   assert.ok(lines.length >= 2 && lines.every(l => l.length * 6.6 <= 150));
+});
+
+test('sin actividad rota por la isla; al cerrar una ficha manda la selección hasta desplazar',()=>{
+  const g=game();
+  g.frame(11999);assert.equal(g.run('watch.id'),-1);
+  g.frame(12001);assert.equal(g.run('watch.id'),0);
+  g.frame(23500);assert.equal(g.run('watch.id'),1);
+  const h=lifting();
+  h.tapAt(h.x,h.y);h.elements.cardClose.onclick();
+  h.frame(41000);
+  assert.equal(h.run('watch.id===0 && watch.pinned'),true);
+  h.event('down',460,400);h.event('move',330,380);h.event('up',330,380);
+  assert.equal(h.run('watch.id'),-1);
+  h.frame(53001);assert.equal(h.run('watch.pinned'),false);
+});
+
+test('el diagrama sigue solo al encuentro, con todos los enlaces de dos a cuatro vecinos',()=>{
+  for(const n of [2,3,4]){
+    const g=game(), all=Array.from({length:n},(_,i)=>i);
+    for(let i=2;i<n;i++)g.people.push({...g.people[0],x:7,y:7+i,name:'Persona '+i});
+    all.forEach(i=>g.people[i].encounter=chatting(all.filter(k=>k!==i),0,1));
+    g.data.pairs=[{a:0,b:1,bond:3,confess:-1}];
+    g.run('refresh();follow(1);zoom=3');g.frame(400);
+    assert.equal(g.run("panelGroup.join()"),all.join());
+    assert.equal(g.run('groupLayout(panelGroup).edges.length'),n*(n-1)/2);
+    assert.equal(g.run('groupLayout(panelGroup).edges[0].kind'),'friend');
+    assert.equal(g.run('state.people.every(p=>p.x>=cam.x && p.x+1<=cam.x+viewW() && p.y>=cam.y && p.y+1<=cam.y+viewH())'),true);
+    g.people.forEach(p=>delete p.encounter);g.run('refresh()');g.frame(43000);
+    assert.equal(g.run('panelGroup.length===0 && watch.id===1'),true);
+  }
+});
+
+test('el conflicto tiene prioridad y no se inventan parentescos o matrimonios',()=>{
+  const g=game();
+  for(const [data,kind] of [[{bond:2},'known'],[{bond:4},'friend'],[{family:1},'family'],
+    [{crush:1},'love'],[{bond:5,married:1},'married'],[{ex:1,bond:4},'former'],
+    [{fight:1,bond:5},'fight'],[{bond:0},'unknown']]){
+    assert.equal(g.run('linkKind('+JSON.stringify(data)+')'),kind);
+  }
+});
+
+test('al sacar del encuadre el tejado también se retira el área de clic del retrato',()=>{
+  const g=game();
+  g.data.objects=[[17,2,6,5]];g.people[0].inside=17;
+  g.run('refresh();zoom=3;cam.y=1');
+  assert.equal(g.run('balloons().length'),1);
+  g.run('cam.y=10');
+  assert.equal(g.run('balloons().length'),0);
+  g.run('cam.y=1;cam.x=18');
+  assert.equal(g.run('balloons().length'),0);
+});
+
+test('el tapete exige una espera seguida y conserva la captura al cambiar de escena',()=>{
+  const g=lifting();
+  g.data.objects=[[17,2,2,1]];g.people[0].inside=17;
+  g.run('globalThis').moveOut=i=>{g.people[i].inside=-1};
+  g.run(`inside=17;refresh();const body=visiblePeople[0];
+    api.isla_carry_out=i=>{calls.push('out'+i);moveOut(i);return 1};
+    cursor.x=2*(body.x+16);cursor.y=2*(body.bottom-16)`);
+  const x=g.run('cursor.x'), y=g.run('cursor.y');
+  g.event('down',x,y);g.frame(1200);g.event('move',480,586);g.frame(1590);
+  g.event('move',480,424);g.frame(1610);g.event('move',480,586);g.frame(2409);
+  assert.equal(g.run('lift.up && inside===17 && calls.length===1'),true);
+  g.frame(2410);
+  assert.equal(g.run("lift.up && lift.i===0 && lift.room===-1 && inside===-1 && calls.join()==='up0,out0'"),true);
+  g.event('move',365,290);g.frame(2630);g.event('up',365,290);
+  assert.equal(g.run('!lift && calls.length===3 && watch.pinned && watch.id===0'),true);
+});
+
+test('la soledad solo pide compañía, no fuerza un vínculo y admite decir que no',()=>{
+  const g=game();g.people[0].happiness=25;
+  g.run('refresh();renderView()');g.elements.alert.onclick();
+  assert.equal(g.elements.social.children.length,2);
+  g.elements.social.children[0].onclick();
+  assert.equal(g.run('needsYou()'),-1);
+  assert.equal(g.data.pairs.length,0);
+  assert.match(g.elements.reply.textContent,/tiempo/);
 });

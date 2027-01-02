@@ -8,7 +8,7 @@
 namespace isla {
 
 constexpr int kTicksPerHour = 60; // one tick is one walking step
-constexpr int kRoomCapacity = 3;
+constexpr int kRoomCapacity = 4;
 
 // Joins the map and the town: characters walk, meet and use buildings.
 class Game {
@@ -29,6 +29,9 @@ public:
     const Visit& visit(int id) const { return walkers_.at(id).visit; }
     // Picking someone up is transient. Their stable pose remains reserved until release.
     bool lift(int id);
+    // Transfer the held resident to a reachable tile beside this room's exit.
+    // Never release the hand, even for one simulation step.
+    bool carryOutside(int id);
     int lifted() const { return lifted_; }
     int restoredCell() const { return restoredCell_; }
     void clearBodies() { bodies_.clear(); }
@@ -56,7 +59,7 @@ public:
     // Seats are tiles outside and room pixels inside.
     struct Member { int id; Point seat; };
     struct Encounter {
-        std::vector<Member> members; // two or three
+        std::vector<Member> members; // two to four
         std::vector<Beat> script;    // the front one is happening now
         int t = 0, age = 0, stuck = 0;
         int leader = -1;
@@ -69,7 +72,7 @@ public:
         bool walking() const { return !script.empty() && script.front().line == Line::Walk; }
         Beat current() const;        // what is being said right now
     };
-    static constexpr int kMaxGroup = 3;
+    static constexpr int kMaxGroup = 4;
     static constexpr int kPairRest = 180;  // ticks before a pair stops again by itself
     static constexpr int kSocialRest = 24; // ticks walking alone after any gathering
     const Encounter* encounter(int id) const;
@@ -101,7 +104,6 @@ public:
     bool give(int id, int gift) { return town_.give(id, gift); }
     bool wear(int id, int outfit) { return town_.wear(id, outfit); }
     bool solveWorry(int id);
-    bool reconcile(int a, int b);
     bool travel(int id);
     int invent(const std::string& name, int first, int second) { return town_.invent(name, first, second); }
     bool answerConfession(int a, int b, bool encourage);

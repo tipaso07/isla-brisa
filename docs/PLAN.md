@@ -35,3 +35,10 @@ Iteraciones de una semana que terminan en algo jugable. Una rama por función y 
 - **Entre vecinos.** Al cruzarse mientras caminan, dos vecinos cercanos pueden saludarse y conversar sin que el jugador los toque. Elegir el tema según el lugar y el ánimo de ambos. Mostrar quién habla, alternar turnos y dejar que sigan su camino. Si siguen cerca, esperar antes de iniciar otra conversación.
 - **Ejemplo en la plaza.** Un vecino animado propone: «¿Damos una vuelta por la fuente?». Otro, si está cansado, responde: «Mejor nos sentamos un rato. Desde aquí se ve el agua».
 - **Al añadir ubicaciones.** Definir temas para cada sitio y frases generales de reserva. Probar que una charla espontánea no bloquee la ruta ni se superponga al diálogo con el jugador.
+
+## Ciclo de día y noche en Perú (pendiente, no activar en 4.3)
+
+- **Reloj.** Basar los horarios en la hora real de Perú (`America/Lima`) aunque cambie la zona del navegador. No usar las horas aceleradas del simulador para decidir si el jugador ya se fue a dormir. Mantener separados calendario, tiempo de simulación y animaciones. Prever hora válida para la placa y funcionamiento sin conexión.
+- **Luz.** Amanecer, día, atardecer y noche con transiciones graduales de paleta pixel art. Iluminar ventanas y faroles. No oscurecer nombres, flechas, diálogos ni controles.
+- **Descanso.** Franja de sueño del jugador configurable en hora peruana. Por la noche los vecinos terminan sus actividades, vuelven a casa y descansan; por la mañana retoman rutinas distintas. Si hay una ficha, un editor o un traslado abierto, esperar a que sea seguro. No deducir que el jugador duerme por dejar la cámara quieta.
+- **Eventos.** Variar horarios, visitas y actividades por momento del día y ubicación. Al reanudar o recargar, reconstruir la franja correcta sin adelantar dos veces el día ni repetir recompensas. Verificar medianoche, reloj sin conexión, cambio de zona del sistema y guardados anteriores.
