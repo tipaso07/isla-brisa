@@ -80,7 +80,8 @@ API(isla_lift) int isla_lift(int id) { return game->lift(id); }
 API(isla_carry_out) int isla_carry_out(int id) { return game->carryOutside(id); }
 API(isla_hold) void isla_hold(int id) { game->hold(id); }
 API(isla_lifted) int isla_lifted() { return game->lifted(); }
-API(isla_can_drop) int isla_can_drop(int id, int x, int y) { return game->canDrop(id,{x,y}); }
+API(isla_can_drop) int isla_can_drop(int id, int x, int y) { return game->dropKind(id,{x,y}); }
+API(isla_mediate) int isla_mediate(int a, int b) { return game->mediate(a, b); }
 API(isla_drop) int isla_drop(int id, int x, int y, int commit) { return game->drop(id,{x,y},commit!=0); }
 API(isla_tick) void isla_tick() { game->tick(); }
 API(isla_catch_up) void isla_catch_up(int hours) { game->catchUp(hours); }
@@ -228,7 +229,8 @@ API(isla_state) const char* isla_state() {
             s += "{\"a\":" + num(i) + ",\"b\":" + num(j) + ",\"bond\":" + num(static_cast<int>(t.bond(i, j))) +
                  ",\"ex\":" + num(t.formerPartners(i,j)) +
                  ",\"crush\":" + num(t.romance(i,j)>=30 || t.romance(j,i)>=30) +
-                 ",\"fight\":" + num(t.fighting(i, j)) + ",\"confess\":" + num(confess) +
+                 ",\"fight\":" + num(t.fighting(i, j)) + ",\"mediate\":" + num(game->mediating(i, j)) +
+                 ",\"confess\":" + num(confess) +
                  ",\"breakup\":" + num(t.breakupPending(i, j)) + "}";
         }
     }

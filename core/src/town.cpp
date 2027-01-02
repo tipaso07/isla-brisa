@@ -147,6 +147,10 @@ Want Town::want(int id) const {
     return c.happiness < 40 ? Want::Company : Want::Wander;
 }
 
+bool Town::urgent(int id) const {
+    return valid(id) && (sleepingHours() || people_[id].hunger >= kStarving);
+}
+
 bool Town::attracted(int from, int to) const {
     return (people_[from].profile.openTo & bit(people_[to].profile.gender)) != 0;
 }

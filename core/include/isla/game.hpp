@@ -37,7 +37,9 @@ public:
     void hold(int id) { held_ = id; }
     int restoredCell() const { return restoredCell_; }
     void clearBodies() { bodies_.clear(); }
-    bool canDrop(int id, Point to) const;
+    // 0 no, 1 plain spot, 2 onto somebody (who steps aside), 3 beside them instead.
+    int dropKind(int id, Point to) const { return landing(id,to).kind; }
+    bool canDrop(int id, Point to) const { return dropKind(id,to) != 0; }
     bool drop(int id, Point to, bool commit);
     // Web layouts use 8 pixel steps and a 32x32 body. Cells are reachability
     // from the door after applying the very same furniture used for drawing.
@@ -50,8 +52,20 @@ public:
     enum class Line : int {
         None, Hello, HelloFriend, Reply, HelloNew, ReplyNew, Chat, Worry, Comfort, Invite,
         Accept, Bye, Introduce, Meet, Welcome, Join, Wave, Hurry, Tense, TenseReply, Stroll,
-        Walk, Decide, Farewell, Leave // actions, never worded
+        Walk, Decide, Farewell, Leave, // actions, never worded
+        // An exchange about one subject; `about` is the subject.
+        Topic, Answer, Opinion, React,
+        // Mediation: what happened, the apology, the reply and how it ends.
+        Upset, Listen, Sorry, Forgive, NeedTime, NotReady, Reject, Closing // `about` is the outcome
     };
+    static constexpr int kTopics = 10;
+    // How these residents came to be together.
+    enum class Meeting : int { Spontaneous, Near, Stacked, Mediation };
+    enum class Outcome : int { Reconciled, NeedTime, NotReady, Failed };
+    // The player accepted to help `a` with `b`; bringing them together does the rest.
+    bool mediate(int a, int b);
+    bool mediating(int a, int b) const;
+    static constexpr int kMediationRest = 180, kMediationTries = 3;
     struct Beat {
         int who = -1; // resident id, -1 for a silence
         Line line = Line::None;
@@ -73,6 +87,9 @@ public:
         int until = 0;               // keep talking on this spot until this age
         int last = -1;               // who had the latest turn
         bool outing = false;         // they mean to stroll between chats
+        Meeting meeting = Meeting::Spontaneous;
+        int topic = -1;              // latest subject, never twice in a row
+        int outcome = -1;            // mediation only
 
         const Member* member(int id) const;
         bool walking() const { return !script.empty() && script.front().line == Line::Walk; }
@@ -84,9 +101,10 @@ public:
     // How long they like to stay together, in ticks of 0.7 s. Trust,
     // temperament and mood choose a value inside each range. Not saved.
     struct Pacing {
-        int chatMin = 21, chatMax = 50;      // about 15 to 35 s
-        int outingMin = 57, outingMax = 129; // about 40 to 90 s
-        int blockMin = 12, blockMax = 24;    // talking between two strolls
+        int chatMin = 29, chatMax = 64;      // about 20 to 45 s
+        int closeMin = 43, closeMax = 86;    // friends: about 30 to 60 s
+        int outingMin = 64, outingMax = 129; // about 45 to 90 s, now and then longer
+        int blockMin = 14, blockMax = 28;    // talking between two strolls
     };
     void setPacing(const Pacing& p) { pacing_ = p; }
     const Encounter* encounter(int id) const;
@@ -158,14 +176,22 @@ private:
     bool available(int id) const;
     bool freeOutside(int id, Point to) const;
     bool clearFloor(Point to, int ignore = -1, int partner = -1) const;
+    struct Landing { int kind = 0, partner = -1; Point self{}, other{}; };
+    Landing landing(int id, Point to) const;
+    void meet(int id, const Landing& spot);
     bool busy(int id) const;
     struct Memory { int a, b, rest, leader; };
     Memory& memory(int a, int b);
     void leave(int id);
     void finish(Encounter& e);
     void invite(int id, Point to);
-    void start(int a, int b, Point first, Point second, bool manual);
-    bool consider(Encounter& e, int third, Point seat, bool placed);
+    void start(int a, int b, Point first, Point second, Meeting meeting);
+    bool consider(Encounter& e, int third, Point seat, Meeting how);
+    struct Pledge { int a, b, wait, tries; }; // `a` asked for help
+    std::vector<Pledge> pledges_;
+    Pledge* pledge(int a, int b);
+    void startMediation(Encounter& e, const Pledge& p);
+    void settleMediation(Encounter& e);
     void conversations();
     void encounterTick(Encounter& e);
     void settleScript(Encounter& e);

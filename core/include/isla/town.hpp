@@ -119,6 +119,9 @@ public:
     }
     bool sleepingHours() const { return hour_ % 24 >= 22 || hour_ % 24 < 7; }
     Want want(int id) const;
+    // Only this is worth walking out on company: bedtime or real starvation.
+    static constexpr int kStarving = 90;
+    bool urgent(int id) const;
 
     // The map calls this when two characters are next to each other.
     bool chat(int a, int b);

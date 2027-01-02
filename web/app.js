@@ -685,8 +685,51 @@ const SPOKEN = [
   ['¿Vienes con nosotros?', '¡Ven, acércate!'], ['¡Claro!', 'Me apunto.'],
   ['…hola.', '¡Hola a los dos!'], ['Me voy, tengo hambre.', 'Ya regreso, voy por algo.'],
   ['¿Podemos hablar?', 'Oye… tenemos que hablar.'], ['Otro día…', 'Ahora no puedo.'],
-  ['Qué rico día.', '¿Vamos por ahí?', 'Me gusta esta zona.']
+  ['Qué rico día.', '¿Vamos por ahí?', 'Me gusta esta zona.'],
+  null, null, null, null, null, null, null, null,
+  ['Sobre lo que pasó el otro día…', 'Quería hablar de nuestra discusión.'],
+  ['Está bien, te escucho.', 'Dime, te oigo.'], ['Perdóname, me pasé.', 'Lo siento de verdad.'],
+  ['Yo también lo siento. ¿Amigos?', 'Ya está, te perdono.'],
+  ['Te creo, pero dame tiempo.', 'Gracias. Aún me duele un poco.'],
+  ['Todavía no estoy listo para esto.', 'Hoy no puedo perdonarte.'],
+  ['No quiero seguir con esto.', 'No, las cosas no son así.'], null
 ];
+// How a mediation closes, by outcome: made up, needs time, not ready, failed.
+const CLOSING = [['¡Qué alivio!', 'Me alegra tanto.'], ['Lo entiendo. Sin prisa.', 'Cuando quieras.'],
+  ['Vale… esperaré.', 'Otro día lo intento.'], ['Qué pena…', 'Mejor lo dejamos.']];
+// Provisional subjects, in the core's order: opening, answer, opinion, reaction.
+const TOPICS = [
+  [['¿Viste el cielo hoy?', 'Qué buen clima hace.'], ['Sí, está despejado.', 'Dan ganas de salir.'],
+    ['Prefiero los días frescos.', 'El sol me anima.'], ['Tienes razón.', 'Yo igual.']],
+  [['¿Ya comiste algo rico?', 'Ando pensando en cocinar.'], ['Quiero probar algo nuevo.', 'Algo dulce, quizá.'],
+    ['Lo casero es lo mejor.', 'Yo soy de lo salado.'], ['¡Qué antojo!', 'Invítame un día.']],
+  [['Anoche tuve un sueño raro.', '¿Tú sueñas seguido?'], ['¿De qué trataba?', 'A veces, y no me acuerdo.'],
+    ['Soñé que volaba.', 'Los sueños dicen cosas.'], ['¡Qué loco!', 'Qué interesante.']],
+  [['¿Qué has estado haciendo?', 'Estuve ordenando mi casa.'], ['Poca cosa, paseando.', 'Un poco de todo.'],
+    ['Hace falta descansar.', 'Me gusta mantenerme activo.'], ['Qué bien.', 'Suena tranquilo.']],
+  [['Me gustaría viajar.', '¿A dónde irías tú?'], ['A una playa lejana.', 'A una ciudad grande.'],
+    ['Yo iría a la montaña.', 'Lo bueno es volver.'], ['¡Me apunto!', 'Algún día.']],
+  [['La isla está creciendo.', '¿Te gusta vivir aquí?'], ['Me encanta.', 'Cada día un poco más.'],
+    ['Falta un lugar para jugar.', 'La plaza es lo mejor.'], ['Es verdad.', 'Ojalá lo hagan.']],
+  [['Quiero aprender algo nuevo.', '¿Tienes algún pasatiempo?'], ['Me gusta dibujar.', 'Escucho mucha música.'],
+    ['Yo no tengo paciencia.', 'Eso relaja un montón.'], ['¡Enséñame!', 'Te queda bien.']],
+  [['¿Conoces bien a los vecinos?', 'Hay gente muy amable aquí.'], ['Algunos, de a pocos.', 'Me cuesta un poco.'],
+    ['Conversando se aprende.', 'Todos tienen su historia.'], ['Es cierto.', 'Me alegra oírlo.']],
+  [['Estuve recordando mi niñez.', '¿Qué te hacía feliz de peque?'], ['Correr todo el día.', 'Los cuentos de noche.'],
+    ['Eran otros tiempos.', 'Aún disfruto lo simple.'], ['Qué bonito.', 'Me pasa igual.']],
+  [['Tengo una idea divertida.', '¿Hacemos algo otro día?'], ['A ver, cuenta.', 'Claro, me gustaría.'],
+    ['Que sea sin apuros.', '¡Cuanto antes mejor!'], ['¡Hecho!', 'Lo pensamos juntos.']]
+];
+// The same words for the whole turn, and never twice running from one mouth.
+const spokenNow = new Map();
+function phrase(i, e, list) {
+  const key=Math.max(0, e.age-e.t)+':'+e.line, old=spokenNow.get(i);
+  if (old?.key===key && list.includes(old.text)) return old.text;
+  let n=(i+Math.max(0, e.age-e.t))%list.length;
+  if (list[n]===old?.text) n=(n+1)%list.length;
+  spokenNow.set(i, {key, text:list[n]});
+  return list[n];
+}
 // Small talk by group: Tranqui, Chispa, Líder, Soñador.
 const SMALL_TALK = [
   ['Hoy todo va con calma.', 'Me gustó descansar un rato.', 'Ajá, te entiendo.', 'No hay apuro hoy.',
@@ -702,9 +745,11 @@ function encounterText(i) {
   const p=state.people[i], e=p.encounter;
   if (!e || e.speaker!==i || !e.line) return '';
   // Stable during a turn (also after a reload), different on the next one.
-  const turn=i+Math.max(0, e.age-e.t), pick=list=>list[turn%list.length];
+  const pick=list=>phrase(i, e, list);
   const about=state.people[e.about];
   if (e.line===6) return pick(SMALL_TALK[p.group] || SMALL_TALK[0]);
+  if (e.line>=25 && e.line<=28) return pick(TOPICS[e.about]?.[e.line-25] || SMALL_TALK[0]);
+  if (e.line===36) return pick(CLOSING[e.about] || CLOSING[1]);
   if (e.line===12) {
     const listener=state.people[e.with.find(id=>id!==e.about)];
     if (e.with.length>2 && about) return 'Les presento a '+about.name+'.';
@@ -728,7 +773,7 @@ function talkNod(i, since) {
   const e=state.people[i].encounter;
   if (!e || e.speaker<0 || e.walk) return 0;
   if (e.speaker===i) return e.t===0 && since<180 ? 2 : 0;
-  return e.line===6 && e.t===1 && e.with.indexOf(e.speaker)>=0 && since>250 && since<430 ? 1 : 0;
+  return (e.line===6 || e.line>=25) && e.t===1 && e.with.indexOf(e.speaker)>=0 && since>250 && since<430 ? 1 : 0;
 }
 function indoorThought(p, i, kind) {
   const a = indoor.get(i);
@@ -1614,7 +1659,7 @@ function pendingPair(x) {
   if (!here(x.a) || !here(x.b)) return null;
   if (x.confess===x.a || x.confess===x.b) return {kind:'confession', who:x.confess, pair:x};
   if (x.breakup) return {kind:'breakup', who:x.a, pair:x};
-  if (x.fight && !heard.has(issueKey(x))) return {kind:'fight', who:x.a, pair:x};
+  if (x.fight && !x.mediate && !heard.has(issueKey(x))) return {kind:'fight', who:x.a, pair:x};
   return null;
 }
 function personalNotice(p,i) {
@@ -1981,7 +2026,11 @@ function eventButtons(p, notice, act) {
   ask(fight ? 'Discutí con '+state.people[other].name+'. ¿Crees que podríamos hablar?'
     : worry ? 'Algo me preocupa… ¿Tienes un minuto?' : 'Me siento sin compañía. ¿Me presentas a alguien?');
   const answer=yes=>{
-    if (fight) heard.add(issueKey(pair));
+    if (fight) {
+      heard.add(issueKey(pair));
+      // Only the promise is recorded: they still have to meet and talk it out.
+      if (yes) { api.isla_mediate(id,other); refresh(); save(); }
+    }
     else {
       heard.add(companyKey(id));
       if (worry) {
@@ -1993,7 +2042,7 @@ function eventButtons(p, notice, act) {
     renderView();
     $('thought').textContent=yes ? '¡Gracias por escucharme!' : 'Está bien, gracias por escucharme.';
     feedback(worry ? (yes ? 'Hablar contigo me ayuda.' : 'Podemos hablar otro día.')
-      : yes ? 'Si nos acercas, podemos conversar.' : 'Me tomaré un tiempo.');
+      : yes ? 'Gracias. Ponme junto a '+state.people[other].name+'.' : 'Me tomaré un tiempo.');
   };
   act(worry ? 'Ahora no puedo. ¿Hablamos luego?' : 'No creo que sea buena idea.',()=>answer(false),true);
   act(worry ? 'Claro, '+p.name+'. Te escucho.' : 'No te preocupes, '+p.name+'. Yo me encargo.',()=>answer(true),true);
@@ -2266,6 +2315,11 @@ function paintCarry() {
     } else for(let k=-3;k<=3;k++) for(const sign of [-1,1])
       rect(x+14+k*3-d,y+14+sign*k*3-d,4+2*d,4+2*d,colour);
   }
+  // A little speech bubble: letting go here brings two neighbours together.
+  if (!exiting && ok>=2) {
+    rect(x+7,y+3,18,12,ink); rect(x+8,y+4,16,10,'#fff6c5'); rect(x+11,y+15,4,3,ink); rect(x+12,y+14,2,2,'#fff6c5');
+    for (const k of [0,1,2]) rect(x+11+k*4,y+8,2,2,ink);
+  }
   const liftBy=Math.min(1,(performance.now()-a.raisedAt)/120);
   const bob=Math.round(2*Math.sin((performance.now()-a.raisedAt)/156));
   const side=x+T/2 < WIDTH/scaleAt()/2 ? 1 : -1;
@@ -2296,7 +2350,7 @@ function canDrop(a,target) {
   if (a.room>=0) syncBodies(a.room);
   else if (a.preview?.tick===tickedAt && a.preview.x===target.x && a.preview.y===target.y)
     return a.preview.ok;
-  const ok=!!api.isla_can_drop(a.i,target.x,target.y);
+  const ok=+api.isla_can_drop(a.i,target.x,target.y);
   a.preview={tick:tickedAt,...target,ok};
   return ok;
 }
@@ -2304,8 +2358,10 @@ function endCarry(a,commit) {
   let {x,y}=carryTarget(a);
   if (a.room>=0) syncBodies(a.room);
   // Commit always revalidates, including people who walked into the preview.
+  const stood=state.people.map(p=>({x:p.x,y:p.y}));
   const placed=api.isla_drop(a.i,x,y,+commit);
-  const fallback=a.room>=0 && !placed ? api.isla_restored_cell() : -1;
+  // Also set when the core chose a spot beside the one aimed at.
+  const fallback=a.room>=0 ? api.isla_restored_cell() : -1;
   if (a.room>=0 && ((commit && placed) || fallback>=0)) {
     if (fallback>=0) { x=roomX(fallback); y=roomY(fallback); }
     const b=indoor.get(a.i);
@@ -2313,7 +2369,18 @@ function endCarry(a,commit) {
       spot:-1,moving:false,facing:'down',rest:1.5,yielding:false,greeting:null});
   }
   if (placed && commit) follow(a.i);
-  refresh();save();
+  refresh();
+  if (placed && commit && a.room<0) stepAside(a.i,stood);
+  save();
+}
+// Somebody who made room takes that one step on screen instead of jumping.
+function stepAside(held,stood) {
+  state.people.forEach((p,i)=>{
+    const was=stood[i], m=moves[i];
+    if (i===held || !m || p.inside>=0 || Math.abs(p.x-was.x)+Math.abs(p.y-was.y)!==1) return;
+    Object.assign(m,{fromX:was.x,fromY:was.y,since:performance.now(),
+      facing:p.x>was.x?'right':p.x<was.x?'left':p.y<was.y?'up':'down'});
+  });
 }
 
 const fingers = new Map();

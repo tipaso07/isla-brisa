@@ -50,7 +50,7 @@ static void belongings() {
     auto v10 = saved;
     v10.erase(v10.rfind(' ', v10.size()-2)+1); // v13 marker (no active encounters)
     // v13 adds an empty pair memory count and one social rest per walker.
-    for (int n = 0; n < (5 + static_cast<int>(town.recipes().size())) * town.size() + 2; ++n)
+    for (int n = 0; n < (5 + static_cast<int>(town.recipes().size())) * town.size() + 3; ++n)
         v10.erase(v10.rfind(' ', v10.size() - 2) + 1);
     v10.replace(0,2,"10");
     CHECK(restored.load(v10));
@@ -421,12 +421,13 @@ static void arrangedMeetings() {
 
 namespace isla {
 struct GameTestAccess {
+    static void fed(Game& g, int id, int hunger) { g.town_.people_[id].hunger = hunger; }
     static void know(Game& g, int a, int b, int friendship) {
         g.town_.pair(a,b).met = true;
         g.town_.link(a,b).friendship = g.town_.link(b,a).friendship = friendship;
     }
     static void quarrel(Game& g, int a, int b) { know(g,a,b,0); g.town_.pair(a,b).fighting = true; }
-    static void hungry(Game& g, int id) { g.town_.people_[id].hunger = 70; }
+    static void hungry(Game& g, int id) { g.town_.people_[id].hunger = 95; } // an emergency
     static void sad(Game& g, int id) { g.town_.people_[id].worried = true; }
     static void place(Game& g, int id, Point p) {
         g.walkers_[id].actor = {p, kNoObject};
@@ -435,11 +436,13 @@ struct GameTestAccess {
         g.walkers_[id].outside = 60;
     }
     static void pair(Game& g, int a, int b, bool manual) {
-        g.start(a, b, g.actor(a).pos, g.actor(b).pos, manual);
+        g.start(a, b, g.actor(a).pos, g.actor(b).pos,
+                manual ? Game::Meeting::Near : Game::Meeting::Spontaneous);
     }
     static bool join(Game& g, int third, Point seat, bool placed) {
         g.walkers_[third].actor.pos = seat; // already walked up to them
-        const bool done = g.consider(g.encounters_.front(), third, seat, placed);
+        const bool done = g.consider(g.encounters_.front(), third, seat,
+                                     placed ? Game::Meeting::Near : Game::Meeting::Spontaneous);
         g.hold(-1);
         return done;
     }
@@ -584,7 +587,7 @@ static int count(const Game::Encounter* e, Game::Line line) {
 // Third and fourth arrive mid-conversation: nothing pending is thrown away.
 static void continuity() {
     int checked=0;
-    for (int seed=1; seed<=60; ++seed) {
+    for (int seed=1; seed<=200; ++seed) {
         Game g=gathering(seed);
         g.addCharacter({"Sol"}); Access::place(g,3,{16,13});
         for (int a=0;a<4;++a) for (int b=a+1;b<4;++b) Access::know(g,a,b,60);
@@ -611,10 +614,136 @@ static void continuity() {
     CHECK(checked>20);
 }
 
+// Runs a gathering to its end, reloading on every step. Returns its length.
+static int finishTalking(Game& g, int id) {
+    int n=0;
+    while (g.encounter(id) && n<400) {
+        const auto data=g.save();
+        Game copy(9);
+        CHECK(copy.load(data) && copy.save()==data);
+        g.tick(); ++n;
+    }
+    CHECK(n<400);
+    return n;
+}
+
+// Letting go on top of somebody: they make room and the two of them talk.
+static void onTop() {
+    int talked=0, strangers=0;
+    for (int seed=1; seed<=60; ++seed) {
+        Game g=gathering(seed);
+        const Point spot=g.actor(1).pos;
+        CHECK(g.lift(0) && g.dropKind(0,spot)==2);
+        CHECK(g.actor(1).pos==spot); // nothing moves while still in the hand
+        CHECK(g.drop(0,spot,true));
+        CHECK(g.actor(0).pos==spot && !(g.actor(1).pos==spot));
+        CHECK(std::abs(g.actor(1).pos.x-spot.x)+std::abs(g.actor(1).pos.y-spot.y)==1);
+        CHECK(g.map().walkable(g.actor(1).pos));
+        const auto* e=g.encounter(0);
+        CHECK(e && e->member(1) && e->meeting==Game::Meeting::Stacked);
+        CHECK(!has(g,0,Game::Line::Wave));
+        talked += count(e,Game::Line::Decide)>0;
+        ++strangers;
+        // A third and a fourth onto a member join the same talk; a fifth cannot.
+        g.addCharacter({"Sol"}); g.addCharacter({"Rui"});
+        Access::place(g,3,{4,13}); Access::place(g,4,{6,13});
+        for (const int next : {2,3,4}) {
+            Access::place(g,next,{15,13});
+            if (!g.lift(next)) continue;
+            const Point on=g.actor(0).pos;
+            if (!g.encounter(0) || !g.drop(next,on,true)) { g.drop(next,on,false); continue; }
+            CHECK(!(g.actor(next).pos==g.actor(0).pos) && !(g.actor(next).pos==g.actor(1).pos));
+            CHECK(g.encounter(0) && g.encounter(0)->members.size()<=4);
+            CHECK(!g.encounter(next) || g.encounter(next)==g.encounter(0));
+        }
+    }
+    CHECK(talked>45 && strangers==60);
+    // Cancelling changes nothing at all.
+    Game g=gathering(1);
+    const Point a=g.actor(0).pos, b=g.actor(1).pos;
+    CHECK(g.lift(0));
+    g.drop(0,b,false);
+    CHECK(g.actor(0).pos==a && g.actor(1).pos==b && !g.encounter(0));
+    // Anywhere on the island, people never end up stacked or off the ground.
+    for (int y=0; y<g.map().height(); ++y) for (int x=0; x<g.map().width(); ++x) {
+        Game h=gathering(2);
+        if (!h.map().walkable({x,y})) continue;
+        Access::place(h,1,{x,y});
+        if (!h.lift(0) || !h.drop(0,{x,y},true)) continue;
+        CHECK(!(h.actor(0).pos==h.actor(1).pos));
+        CHECK(h.map().walkable(h.actor(0).pos) && h.map().walkable(h.actor(1).pos));
+    }
+}
+
+// Moderate hunger waits for its turn; only starvation cuts a visit short.
+static void needs() {
+    int early=0;
+    for (int seed=1; seed<=40; ++seed) {
+        Game g=gathering(seed);
+        Access::know(g,0,1,60); Access::fed(g,1,75);
+        Access::pair(g,0,1,true);
+        CHECK(!has(g,0,Game::Line::Hurry));
+        int n=0; bool hurried=false;
+        while (g.encounter(0) && n<300) { hurried = hurried || has(g,0,Game::Line::Hurry); g.tick(); ++n; }
+        CHECK(!hurried);
+        early += n<12 && !g.town().fighting(0,1);
+        Game h=gathering(seed);
+        Access::know(h,0,1,60); Access::pair(h,0,1,true);
+        h.tick(); Access::fed(h,1,95);
+        int m=0; bool left=false;
+        while (h.encounter(0) && m<300) { left = left || has(h,0,Game::Line::Hurry); h.tick(); ++m; }
+        CHECK(m<60);
+    }
+    CHECK(early<=4);
+}
+
+// Listening records a promise; only meeting and talking can mend things.
+static void mediation() {
+    int results[4]={0,0,0,0};
+    for (int seed=1; seed<=200; ++seed) {
+        Game g=gathering(seed);
+        Access::know(g,0,1,seed%2 ? 60 : -10); Access::quarrel(g,0,1);
+        CHECK(!g.mediate(0,2) && g.mediate(0,1) && g.mediating(1,0));
+        const auto data=g.save();
+        Game copy(3);
+        CHECK(copy.load(data) && copy.mediating(0,1));
+        for (int k=0;k<3;++k) copy.tick(); // nothing happens by itself
+        CHECK(copy.town().fighting(0,1) && copy.mediating(0,1));
+        const int before=g.town().friendship(0,1);
+        CHECK(g.lift(1) && g.drop(1,g.actor(0).pos,true));
+        const auto* e=g.encounter(0);
+        CHECK(e && e->meeting==Game::Meeting::Mediation && e->outcome>=0);
+        const int outcome=e->outcome;
+        ++results[outcome];
+        CHECK(g.town().fighting(0,1) && g.town().friendship(0,1)==before); // not before the answer
+        // Nobody barges in.
+        CHECK(!Access::join(g,2,{g.actor(0).pos.x,g.actor(0).pos.y+1},true));
+        int paid=0, last=before;
+        while (g.encounter(0) && g.encounter(0)->meeting==Game::Meeting::Mediation && paid<2 &&
+               g.save().size()) {
+            const auto saved=g.save(); Game again(4); CHECK(again.load(saved) && again.save()==saved);
+            g.tick();
+            if (g.town().friendship(0,1)!=last) { ++paid; last=g.town().friendship(0,1); }
+        }
+        CHECK(paid<=1);
+        finishTalking(g,0);
+        const bool mended = outcome==static_cast<int>(Game::Outcome::Reconciled);
+        CHECK(g.town().fighting(0,1)!=mended && g.mediating(0,1)!=mended);
+        if (!mended) CHECK(g.town().friendship(0,1)<=before+4);
+        if (!mended) { // retrying at once is not another mediation
+            if (g.lift(1) && g.drop(1,g.actor(0).pos,true) && g.encounter(0))
+                CHECK(g.encounter(0)->meeting!=Game::Meeting::Mediation);
+        }
+    }
+    std::printf("mediation: made up %d need time %d not ready %d failed %d\n",
+                results[0],results[1],results[2],results[3]);
+    for (const int n : results) CHECK(n>10);
+}
+
 // Dropping someone next to a pair, lifting an outsider, or arriving mid-stroll.
 static void handsAndStrolls() {
     int dropped=0, strolling=0;
-    for (int seed=1; seed<=80; ++seed) {
+    for (int seed=1; seed<=200; ++seed) {
         Game g=gathering(seed);
         g.addCharacter({"Sol"}); Access::place(g,3,{16,13});
         for (int a=0;a<4;++a) for (int b=a+1;b<4;++b) Access::know(g,a,b,90);
@@ -656,7 +785,7 @@ static void pacing() {
             for (int a=0;a<3;++a) for (int b=a+1;b<3;++b) Access::know(g,a,b,trust);
             g.hold(2);
             Access::pair(g,0,1,false);
-            if (!has(g,0,Game::Line::Decide)) continue; // hungry: a quick hello
+            if (!has(g,0,Game::Line::Decide) || g.encounter(0)->span==0) continue; // only a hello
             const bool outing=g.encounter(0)->outing;
             const auto fell = [&g] { return g.town().fighting(0,1); };
             int length=0, legs=0; bool walking=false;
@@ -684,7 +813,7 @@ static void pacing() {
     }
     std::printf("pacing: chats %d outings %d twice %d shortest %d longest %d close %ld distant %ld staggered %d\n",
                 chats,outings,legs2,shortest,longest,close,distant,staggered);
-    CHECK(shortest>=18 && longest<=Game::Pacing{}.outingMax+60 && legs2>20 && close>distant && staggered>10);
+    CHECK(shortest>=18 && longest<=Game::Pacing{}.outingMax+90 && legs2>20 && close>distant && staggered>10);
 }
 
 // Nobody touches anything: they still find each other.
@@ -752,9 +881,9 @@ static void placement() {
     g.addCharacter({"Nina"}); g.addCharacter({"Mateo"});
     const Point from=g.actor(0).pos;
     CHECK(!g.lift(-1) && g.lift(0) && !g.lift(1));
-    CHECK(!g.canDrop(0,{-1,0}) && !g.canDrop(0,g.actor(1).pos));
+    CHECK(!g.canDrop(0,{-1,0}) && g.dropKind(0,g.actor(1).pos)>=2);
     for (const auto& o : g.map().objects()) {
-        if (info(o.kind).hasDoor) CHECK(!g.canDrop(0,Map::door(o)));
+        if (info(o.kind).hasDoor) CHECK(g.dropKind(0,Map::door(o))!=1); // never onto the doorway
     }
     for (int j=0; j<6; ++j) g.tick();
     CHECK(g.actor(0).pos == from && g.lifted()==0);
@@ -828,6 +957,9 @@ int main() {
     narrowPath();
     continuity();
     handsAndStrolls();
+    onTop();
+    needs();
+    mediation();
     pacing();
     onTheirOwn();
     roomEncounters();

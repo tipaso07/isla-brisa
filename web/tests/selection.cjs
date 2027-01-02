@@ -32,7 +32,7 @@ function game() {
       isla_age:birth=>Math.floor((20270101-birth)/10000),
       isla_state: () => { reads++; return JSON.stringify(data); },
       calm:i=>{people[i].worried=0;},
-      isla_preview: () => 0, isla_save: () => 'save-data'
+      isla_preview: () => 0, isla_mediate: () => 1, isla_save: () => 'save-data'
     },
     localStorage: {setItem: (key, value) => { writes++; saved = JSON.parse(value); }}
   });
@@ -1332,4 +1332,23 @@ for (const zoomed of [1,2,3]) test(`con zoom ${zoomed}, el vecino alzado se pint
     drawSpeech=s=>{ speeches.push({text:'¡Hola!',x:100,top:100,bottom:130}); return seen(s); };`);
   g.run('draw()');
   assert.equal(g.run('painted.join()'),String(zoomed));
+});
+
+test('los temas salen en orden y nadie repite la misma frase dos turnos seguidos',()=>{
+  const g=game(); g.frame(700);
+  const out=g.run(`const said=[];
+    for (let age=10;age<40;age+=4) {
+      state.people[0].encounter={with:[1],speaker:0,line:25,about:2,age,t:0};
+      said.push(encounterText(0));
+    }
+    said.join('|')`).split('|');
+  assert.ok(out.every((t,k)=>t && t!==out[k-1]));
+  assert.ok(g.run('TOPICS.length')===10);
+  for (let line=29;line<=35;line++)
+    assert.ok(g.run(`state.people[0].encounter={with:[1],speaker:0,line:${line},about:1,age:${line*3},t:0}; encounterText(0)`));
+});
+test('aceptar ayudar en una pelea solo registra la mediación; luego no vuelve a pedirlo',()=>{
+  const g=game();
+  assert.equal(g.run("pendingPair({a:0,b:1,fight:1,mediate:0,confess:-1})?.kind"),'fight');
+  assert.equal(g.run("pendingPair({a:0,b:1,fight:1,mediate:1,confess:-1})"),null);
 });
