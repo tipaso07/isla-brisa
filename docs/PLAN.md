@@ -50,7 +50,9 @@ El resto de pendientes de este documento se mantiene. ESP32-S3 y mando físico: 
 - **Ejemplo en la plaza.** Un vecino animado propone: «¿Damos una vuelta por la fuente?». Otro, si está cansado, responde: «Mejor nos sentamos un rato. Desde aquí se ve el agua».
 - **Al añadir ubicaciones.** Definir temas para cada sitio y frases generales de reserva. Probar que una charla espontánea no bloquee la ruta ni se superponga al diálogo con el jugador.
 
-## Ciclo de día y noche en Perú (pendiente, no activar en 4.3)
+## Ciclo de día y noche en Perú (reloj y descanso activos; luz y eventos pendientes)
+
+**Ya implementado:** la pantalla muestra la hora de Perú y los vecinos duermen de 23:00 a 04:00. Al recuperar tiempo sin jugar, cada hora perdida usa su hora real. El hambre, los viajes y los límites diarios siguen con las horas rápidas de la isla.
 
 - **Reloj.** Basar los horarios en la hora real de Perú (`America/Lima`) aunque cambie la zona del navegador. No usar las horas aceleradas del simulador para decidir si el jugador ya se fue a dormir. Mantener separados calendario, tiempo de simulación y animaciones. Prever hora válida para la placa y funcionamiento sin conexión.
 - **Luz.** Amanecer, día, atardecer y noche con transiciones graduales de paleta pixel art. Iluminar ventanas y faroles. No oscurecer nombres, flechas, diálogos ni controles.

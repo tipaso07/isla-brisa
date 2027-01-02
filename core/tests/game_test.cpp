@@ -869,6 +869,24 @@ static void nobodyOnTop() {
     }
 }
 
+// Bedtime is 23:00 to 04:00 on the host's clock, whatever the island hour says.
+static void realClock() {
+    Game g=gathering(3);
+    for (const int minute : {4*60, 11*60+35, 22*60+59}) {
+        g.setClock(minute); g.tick();
+        CHECK(!g.town().sleepingHours() && g.town().want(0)!=Want::Rest);
+    }
+    for (const int minute : {23*60, 0, 3*60+59}) {
+        g.setClock(minute); g.tick();
+        CHECK(g.town().sleepingHours() && g.town().want(0)==Want::Rest && !g.lift(0));
+    }
+    const auto data=g.save();
+    g.setClock(12*60);
+    CHECK(g.load(data) && g.town().clock()==12*60 && !g.town().sleepingHours()); // never from the file
+    g.catchUp(20);
+    CHECK(g.town().clock()==12*60);
+}
+
 static void onTheirOwn() {
     int met=0, grouped=0; long busyTicks=0, total=0;
     for (int seed=1; seed<=20; ++seed) {
@@ -1014,6 +1032,7 @@ int main() {
     mediation();
     onTopIndoors();
     nobodyOnTop();
+    realClock();
     pacing();
     onTheirOwn();
     roomEncounters();

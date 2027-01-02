@@ -1098,7 +1098,7 @@ test('una respuesta guardada en curso no empieza otra vez en la entrada',()=>{
   g.run('inside=17;refresh()');
   assert.equal(g.run('indoor.get(1).cell===roomLayout(2).meeting[0] && !!indoor.get(1).line'),true);
   assert.equal(g.run('indoor.get(0).cell===roomLayout(2).meeting[1] && !indoor.get(0).line'),true);
-  g.data.hour=22;
+  g.data.hour=23;
   g.run('refresh(true)');
   assert.equal(g.run('!indoor.get(0).greeting && !indoor.get(1).greeting'),true);
 });
@@ -1351,4 +1351,14 @@ test('aceptar ayudar en una pelea solo registra la mediación; luego no vuelve a
   const g=game();
   assert.equal(g.run("pendingPair({a:0,b:1,fight:1,mediate:0,confess:-1})?.kind"),'fight');
   assert.equal(g.run("pendingPair({a:0,b:1,fight:1,mediate:1,confess:-1})"),null);
+});
+
+test('el reloj es el de Perú y se duerme de 23:00 a 04:00',()=>{
+  const g=game();
+  assert.equal(g.run('peruMinutes(Date.UTC(2027,0,2,16,35))'),11*60+35);
+  assert.equal(g.run('peruMinutes(Date.UTC(2027,0,2,3,0))'),22*60);
+  for (const [clock,asleep] of [[239,true],[240,false],[1379,false],[1380,true]])
+    assert.equal(g.run(`state.clock=${clock};night()`),asleep);
+  g.data.clock=695; g.run('refresh()');
+  assert.match(g.elements.hud.text,/11:35$/);
 });

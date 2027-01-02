@@ -130,6 +130,7 @@ public:
     bool giftFood(int id, int food) { return town_.giftFood(id, food); }
     bool eatGift(int id) { return after(town_.eatGift(id)); }
     bool setToday(int date) { return town_.setToday(date); }
+    void setClock(int minute) { town_.setClock(minute); }
     bool editProfile(int id, const Profile& profile, Appearance face) {
         return town_.editProfile(id, profile, face);
     }
@@ -224,6 +225,7 @@ private:
     std::vector<Walker> walkers_;
     std::uint32_t rng_;
     int ticks_ = 0;
+    bool asleep_ = false; // to notice bedtime and wake-up
 };
 
 } // namespace isla

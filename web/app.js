@@ -85,6 +85,12 @@ function newsText([type, a, b]) {
 function localDay(d=new Date()) {
   return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate();
 }
+// Peru has no daylight saving: always five hours behind UTC.
+function peruMinutes(now=Date.now()) {
+  return Math.floor((((now/60000 - 300) % 1440) + 1440) % 1440);
+}
+const syncClock = () => api.isla_clock?.(peruMinutes());
+const clockText = m => String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 let civilDay=0;
 function syncCalendar() {
   const date=localDay();
@@ -122,7 +128,7 @@ function renderView() {
 }
 function hud() {
   const need = [200, 600][state.level - 1];
-  $('hud').textContent = `Nivel ${state.level} · ${state.xp} exp${need ? ' / ' + need : ''} · Día ${1 + Math.floor(state.hour / 24)}, ${state.hour % 24}:00`;
+  $('hud').textContent = `Nivel ${state.level} · ${state.xp} exp${need ? ' / ' + need : ''} · ${state.clock>=0 ? clockText(state.clock) : state.hour % 24 + ':00'}`;
 }
 
 const canvas = $('c');
@@ -885,7 +891,10 @@ function drawSpeech(scale) {
   }
   speeches.length = 0;
 }
-const night = () => state.hour % 24 >= 22 || state.hour % 24 < 7;
+const night = () => {
+  const hour = state.clock>=0 ? Math.floor(state.clock/60) : state.hour % 24;
+  return hour >= 23 || hour < 4;
+};
 // Share the same room between the normal view and the visitor camera.
 function roomSurface(kind) {
   const room = art['room' + kind];
@@ -1530,7 +1539,7 @@ function thought(p) {
   if (p.worried) return 'Algo me preocupa… ¿Tienes un minuto?';
   if (p.hunger >= 60) return 'Me está sonando la barriga…';
   if (p.happiness < 40 && !heard.has(companyKey(state.people.indexOf(p)))) return 'Me vendría bien un poco de compañía…';
-  if (state.hour % 24 >= 22 || state.hour % 24 < 7) return 'Ya me está dando sueño.';
+  if (night()) return 'Ya me está dando sueño.';
   if (p.inside >= 0) {
     const kind = state.objects.find(o => o[0] === p.inside)?.[1];
     if (kind === 3) return '¿Qué habrá de rico en la tienda?';
@@ -2873,12 +2882,14 @@ function play(stored = null) {
   heard.clear(); userInput(true);
   indoor.clear(); drawnRoom = -1;
   $('create').hidden = true; $('game').hidden = false;
+  syncClock();
   refresh(false, stored);
   playing = true;
   let ticks = 0;
   setInterval(() => {
     if (pausedAt !== null || plan || origin) return;
     api.isla_hold?.(lift && !lift.up ? lift.i : -1);
+    syncClock();
     api.isla_tick();
     if (lift?.up && api.isla_lifted()!==lift.i) {
       // Night or an ended visit: never put them back in the old room.
@@ -2913,6 +2924,7 @@ async function boot() {
   if (api._initialize) api._initialize();
   loadCatalog(JSON.parse(read(api.isla_catalog())));
   api.isla_new(1,localDay());
+  syncClock();
   let stored = null;
   try { stored = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
   if (stored) {

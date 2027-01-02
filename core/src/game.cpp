@@ -1301,13 +1301,14 @@ void Game::step() {
     if (++ticks_ >= kTicksPerHour) {
         ticks_ = 0;
         town_.passHour();
-        const int clock = town_.hour() % 24;
-        if (clock == 22 || clock == 7) {
-            forgetRoutes();
-            for (Walker& w : walkers_) {
-                if (w.actor.inside == kNoObject) continue;
-                w.wait = clock == 7 ? 1 : 2;
-            }
+    }
+    const bool night = town_.sleepingHours();
+    if (night != asleep_) {
+        asleep_ = night;
+        forgetRoutes();
+        for (Walker& w : walkers_) {
+            if (w.actor.inside == kNoObject) continue;
+            w.wait = night ? 2 : 1;
         }
     }
     const int count = static_cast<int>(walkers_.size());
@@ -1326,7 +1327,13 @@ void Game::catchUp(int hours) {
     if (hours <= 0) return;
     if (hours > kMaxOfflineHours) hours = kMaxOfflineHours;
     const int before = town_.takeXp();
-    for (int i = 0; i < hours * kTicksPerHour; ++i) step();
+    // Each missed step is one real minute, so people slept when it was night.
+    const int now = town_.clock();
+    for (int i = 0; i < hours * kTicksPerHour; ++i) {
+        if (now >= 0) town_.setClock(((now - hours*kTicksPerHour + i) % 1440 + 1440) % 1440);
+        step();
+    }
+    town_.setClock(now);
     town_.limitOfflineXp(hours, before);
     collectXp();
 }

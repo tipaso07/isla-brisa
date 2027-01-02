@@ -117,7 +117,15 @@ public:
     bool formerPartners(int a, int b) const {
         return valid(a,b) && pair(a,b).paidCouple && !pair(a,b).couple;
     }
-    bool sleepingHours() const { return hour_ % 24 >= 22 || hour_ % 24 < 7; }
+    // Bedtime follows the host's real clock (minutes since midnight, Peru).
+    // Hunger, trips and daily limits keep the faster island hours.
+    static constexpr int kBedHour = 23, kWakeHour = 4;
+    void setClock(int minute) { clock_ = minute >= 0 && minute < 1440 ? minute : -1; }
+    int clock() const { return clock_; }
+    bool sleepingHours() const {
+        const int hour = clock_ >= 0 ? clock_ / 60 : hour_ % 24;
+        return hour >= kBedHour || hour < kWakeHour;
+    }
     Want want(int id) const;
     // Only this is worth walking out on company: bedtime or real starvation.
     static constexpr int kStarving = 90;
@@ -205,6 +213,7 @@ private:
     std::array<int, kGifts> gifts_{};
     void stock(bool initial);
     // The host sets the local day before creating/loading. Never persist the clock.
+    int clock_ = -1; // never saved; without it the island hour decides
     int today_ = 20000101; // deterministic baseline for clockless clients
     int fromAge(int years) const { return (today_ / 10000 - years) * 10000 + 101; }
     std::uint32_t rng_;

@@ -40,6 +40,7 @@ API(isla_new) void isla_new(unsigned seed, int today) {
     game->setToday(today);
 }
 API(isla_today) int isla_today(int date) { return game->setToday(date); }
+API(isla_clock) void isla_clock(int minute) { game->setClock(minute); }
 API(isla_age) int isla_age(int birth) { return ageOn(birth, game->town().today()); }
 // The name is read from the buffer.
 API(isla_add) int isla_add(int energy, int talk, int expression, int decision, int gender, int openTo, int look, int birthDate) {
@@ -145,7 +146,7 @@ API(isla_state) const char* isla_state() {
     const Map& m = game->map();
     const Town& t = game->town();
     std::string s = "{\"level\":" + num(m.level()) + ",\"xp\":" + num(m.xp()) + ",\"w\":" + num(m.width()) +
-                    ",\"h\":" + num(m.height()) + ",\"hour\":" + num(t.hour()) + ",\"tiles\":\"";
+                    ",\"h\":" + num(m.height()) + ",\"hour\":" + num(t.hour()) + ",\"clock\":" + num(t.clock()) + ",\"tiles\":\"";
     for (int y = 0; y < m.height(); ++y)
         for (int x = 0; x < m.width(); ++x) s += static_cast<char>('0' + static_cast<int>(m.tile({x, y})));
     s += "\",\"objects\":[";
