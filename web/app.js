@@ -689,10 +689,14 @@ const SPOKEN = [
 ];
 // Small talk by group: Tranqui, Chispa, Líder, Soñador.
 const SMALL_TALK = [
-  ['Hoy todo va con calma.', 'Me gustó descansar un rato.', 'Ajá, te entiendo.'],
-  ['¡No sabes lo que pasó!', '¡Deberíamos hacer algo!', '¡Jaja, en serio!'],
-  ['Tengo un plan para hoy.', 'Yo lo haría así.', '¿Y tú qué opinas?'],
-  ['Anoche soñé con el mar.', '¿Has mirado las nubes?', 'Me quedé pensando en eso.']
+  ['Hoy todo va con calma.', 'Me gustó descansar un rato.', 'Ajá, te entiendo.', 'No hay apuro hoy.',
+    'Qué bueno charlar así.', 'Mmm, puede ser.', 'Dormí bastante bien.', '¿Y tú cómo vas?'],
+  ['¡No sabes lo que pasó!', '¡Deberíamos hacer algo!', '¡Jaja, en serio!', '¡Cuéntame más!',
+    '¡No me lo esperaba!', '¡Hoy tengo energía!', '¡Eso suena genial!', '¿Y qué hiciste?'],
+  ['Tengo un plan para hoy.', 'Yo lo haría así.', '¿Y tú qué opinas?', 'Vamos paso a paso.',
+    'Me parece buena idea.', 'Hay que organizarse.', 'Déjame pensarlo.', 'Yo me animo.'],
+  ['Anoche soñé con el mar.', '¿Has mirado las nubes?', 'Me quedé pensando en eso.', 'Qué curioso, ¿no?',
+    'A veces imagino viajes.', 'Me gusta este aire.', '¿Crees en las señales?', 'Hoy todo se ve bonito.']
 ];
 function encounterText(i) {
   const p=state.people[i], e=p.encounter;

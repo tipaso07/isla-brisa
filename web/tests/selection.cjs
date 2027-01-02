@@ -1305,3 +1305,15 @@ test('una pelea atendida no oculta otra pendiente; un Aviso viejo ofrece una sal
   el.social.children[0].onclick();
   assert.equal(g.run('page'),'Acciones');
 });
+
+test('el vecino sigue alzado hasta soltarlo aunque otros conversen cerca',()=>{
+  const g=lifting();
+  g.event('down',g.x,g.y);g.frame(1200);
+  assert.equal(g.run('lift.up'),true);
+  g.people[1].encounter=chatting([],1,6);
+  for(const now of [1900,2600,4000]){ g.run('refresh(true)'); g.frame(now); }
+  assert.equal(g.run('lift.up && lift.i===0'),true);
+  assert.equal(g.run("calls.join()"),'up0');
+  g.event('up',g.x,g.y);
+  assert.equal(g.run('!lift'),true);
+});
