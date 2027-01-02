@@ -69,6 +69,10 @@ public:
         std::uint32_t asked = 0;     // residents who already decided about joining
         bool manual = false;         // placed by the player: one reward a day
         bool parted = false;         // somebody already left this gathering early
+        int span = 0;                // age at which goodbyes begin
+        int until = 0;               // keep talking on this spot until this age
+        int last = -1;               // who had the latest turn
+        bool outing = false;         // they mean to stroll between chats
 
         const Member* member(int id) const;
         bool walking() const { return !script.empty() && script.front().line == Line::Walk; }
@@ -76,7 +80,15 @@ public:
     };
     static constexpr int kMaxGroup = 4;
     static constexpr int kPairRest = 180;  // ticks before a pair stops again by itself
-    static constexpr int kSocialRest = 24; // ticks walking alone after any gathering
+    static constexpr int kSocialRest = 40; // ticks walking alone after any gathering
+    // How long they like to stay together, in ticks of 0.7 s. Trust,
+    // temperament and mood choose a value inside each range. Not saved.
+    struct Pacing {
+        int chatMin = 21, chatMax = 50;      // about 15 to 35 s
+        int outingMin = 57, outingMax = 129; // about 40 to 90 s
+        int blockMin = 12, blockMax = 24;    // talking between two strolls
+    };
+    void setPacing(const Pacing& p) { pacing_ = p; }
     const Encounter* encounter(int id) const;
     void tick();
     void catchUp(int hours);
@@ -158,6 +170,9 @@ private:
     void encounterTick(Encounter& e);
     void settleScript(Encounter& e);
     void stroll(Encounter& e);
+    void plan(Encounter& e);
+    void takeTurn(Encounter& e);
+    Pacing pacing_;
     bool chooseStroll(Encounter& e);
     void pay(const Encounter& e, int a, int b);
     void crossings();

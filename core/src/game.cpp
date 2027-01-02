@@ -1,4 +1,6 @@
 #include "isla/game.hpp"
+
+#include <algorithm>
 #include <cstdlib>
 
 namespace isla {
@@ -419,6 +421,10 @@ void Game::removeMember(Encounter& e, int id) {
 }
 
 void Game::finish(Encounter& e) {
+    // Long gatherings start their rest when they end, not when they began.
+    for (const auto& a : e.members)
+        for (const auto& b : e.members)
+            if (a.id < b.id) memory(a.id,b.id).rest = kPairRest;
     while (!e.members.empty()) removeMember(e, e.members.back().id);
     e.script.clear();
 }
@@ -451,16 +457,65 @@ void Game::pay(const Encounter& e, int a, int b) {
     if (!e.manual || town_.pair(a,b).chatsToday == 0) town_.chat(a,b);
 }
 
+// How long and in what way these two would like to spend time together.
+void Game::plan(Encounter& e) {
+    const int a = e.members[0].id, b = e.members[1].id;
+    const Bond bond = town_.bond(a,b);
+    const auto& x = town_.character(a);
+    const auto& y = town_.character(b);
+    const int talk = (x.profile.personality.talk + y.profile.personality.talk) / 2;
+    const int energy = (x.profile.personality.energy + y.profile.personality.energy) / 2;
+    const bool low = x.worried || y.worried || x.happiness < 36 || y.happiness < 36;
+    const int closeness = bond >= Bond::BestFriends ? 3 : bond >= Bond::Friends ? 2 :
+                          bond == Bond::Acquaintances ? 1 : 0;
+    const auto within = [&](int low_, int high, int extra) {
+        return std::max(low_, std::min(high, low_ + extra));
+    };
+    int chance = closeness == 3 ? 85 : closeness == 2 ? 70 : closeness == 1 ? 40 : 10;
+    chance += (energy >= 6 ? 10 : 0) - (energy <= 2 ? 10 : 0);
+    e.outing = random(100) < chance;
+    if (e.outing)
+        e.span = within(pacing_.outingMin, pacing_.outingMax,
+                        (closeness-1)*14 + (energy-4)*6 + (low ? 10 : 0) + random(30));
+    else
+        e.span = within(pacing_.chatMin, pacing_.chatMax,
+                        closeness*6 + (talk-4)*3 + (low ? 8 : 0) + random(10));
+    // Some strangers only say hello and carry on.
+    if (bond == Bond::Strangers && !e.outing && random(100) < 35) e.span = 0;
+    e.until = e.outing ? pacing_.blockMin + random(pacing_.blockMax-pacing_.blockMin+1) : e.span;
+}
+
+// One more sentence: a pause, then the next one with something to say.
+void Game::takeTurn(Encounter& e) {
+    const int size = static_cast<int>(e.members.size());
+    int at = 0;
+    for (int k=0; k<size; ++k) if (e.members[k].id == e.last) at = k+1;
+    int who = e.members[at % size].id;
+    // Quiet people sometimes let their turn pass.
+    if (town_.character(who).profile.personality.talk <= 3 && random(2) == 0) {
+        const int other = e.members[(at+1) % size].id;
+        if (other != e.last) who = other;
+    }
+    e.last = who;
+    const int talk = town_.character(who).profile.personality.talk;
+    e.script.push_back({-1, Line::None, -1, random(5) == 0 ? 3 + random(2) : 1 + random(2)});
+    e.script.push_back({who, Line::Chat, -1, talk >= 6 ? 3 : 2});
+    e.script.push_back({-1, Line::Decide, -1, 0});
+}
+
 void Game::start(int a, int b, Point first, Point second, bool manual) {
     Encounter e;
+    Memory& past = memory(a,b);
     e.members = {{a, first}, {b, second}};
     e.manual = manual;
     e.leader = a;
-    Memory& past = memory(a,b);
     const bool recent = past.rest > 0;
     past.rest = kPairRest;
     const Bond bond = town_.bond(a,b);
-    const auto say = [&](int who, Line line, int ticks) { e.script.push_back({who, line, -1, ticks}); };
+    const auto say = [&](int who, Line line, int ticks) {
+        e.script.push_back({who, line, -1, ticks});
+        e.last = who;
+    };
     const auto pause = [&](int ticks) { e.script.push_back({-1, Line::None, -1, ticks}); };
     pause(2); // notice and look at each other
     const bool hurried = town_.want(a) == Want::Eat || town_.want(b) == Want::Eat;
@@ -468,12 +523,12 @@ void Game::start(int a, int b, Point first, Point second, bool manual) {
         say(a, Line::Tense, 2); pause(2); say(b, Line::TenseReply, 2);
     } else if (recent || hurried) {
         say(a, Line::Hello, 2); say(b, Line::Reply, 2);
-    } else if (bond == Bond::Strangers) {
-        say(a, Line::HelloNew, 2); pause(1); say(b, Line::ReplyNew, 2);
-        e.script.push_back({-1, Line::Decide, -1, 0});
     } else {
-        const bool close = bond >= Bond::Friends;
-        say(a, close ? Line::HelloFriend : Line::Hello, 2); say(b, Line::Reply, 2);
+        plan(e);
+        const bool stranger = bond == Bond::Strangers, close = bond >= Bond::Friends;
+        say(a, stranger ? Line::HelloNew : close ? Line::HelloFriend : Line::Hello, 2);
+        if (stranger) pause(1);
+        say(b, stranger ? Line::ReplyNew : Line::Reply, 2);
         const auto low = [&](int id) {
             return town_.character(id).worried || town_.character(id).happiness < 36;
         };
@@ -481,12 +536,6 @@ void Game::start(int a, int b, Point first, Point second, bool manual) {
             const int sad = low(a) ? a : b;
             pause(1); say(sad, Line::Worry, 2); pause(3);
             say(sad == a ? b : a, Line::Comfort, 2); pause(2);
-        } else {
-            const int talk = town_.character(a).profile.personality.talk +
-                             town_.character(b).profile.personality.talk;
-            int turns = close ? 1 + random(2) + (talk >= 11) : 1;
-            if (bond >= Bond::BestFriends) turns = 2 + random(2);
-            for (int k=0; k<turns; ++k) { pause(1); say(k % 2 ? b : a, Line::Chat, 2); }
         }
         e.script.push_back({-1, Line::Decide, -1, 0});
     }
@@ -523,7 +572,13 @@ bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
     const int roll = random(100);
     enum class Choice { Ignore, Wave, Join, Introduce } choice = Choice::Wave;
     int friendId = -1, stranger = -1;
-    if (hurried || intimate) choice = placed ? Choice::Wave : Choice::Ignore;
+    // Once the goodbyes have started there is nothing left to join.
+    bool bye = false, goesOn = false;
+    for (const Beat& beat : e.script) {
+        bye = bye || beat.line == Line::Bye;
+        goesOn = goesOn || beat.line == Line::Decide;
+    }
+    if (hurried || intimate || (bye && !goesOn)) choice = placed ? Choice::Wave : Choice::Ignore;
     else if (wellA && wellB) choice = roll < 90 - shy ? Choice::Join : Choice::Wave;
     else if (metA != metB) {
         friendId = metA ? a : b;
@@ -543,7 +598,8 @@ bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
     Walker& w = walkers_[third];
     w.path.clear();
     w.goal = kNoObject;
-    if (w.actor.inside == kNoObject) w.actor.pos = seat;
+    // Placed by the player they are already there; walking up they step next tick.
+    if (w.actor.inside == kNoObject && placed) w.actor.pos = seat;
     else if (w.wait < 6) w.wait = 6;
 
     std::vector<Beat> hello;
@@ -561,24 +617,25 @@ bool Game::consider(Encounter& e, int third, Point seat, bool placed) {
     const bool walking = e.walking();
     if (walking) { e.script.front().ticks -= e.t; e.t = 0; }
     std::size_t at = walking || e.script.empty() ? 0 : 1;
-    // Two arrivals on the same tick must not erase the first introduction.
-    for (std::size_t k=at; k<e.script.size(); ++k)
-        if (e.script[k].line==Line::Join || e.script[k].line==Line::Meet ||
-            e.script[k].line==Line::Leave) at=k+1;
-    if (choice == Choice::Wave) {
-        e.script.insert(e.script.begin() + at, hello.begin(), hello.end());
-        return true;
-    }
-    bool strolls = false;
-    for (const Beat& beat : e.script) strolls = strolls || beat.line == Line::Walk;
-    if (!strolls) {
-        e.script.resize(at);
+    // Queue behind anybody who is still being greeted.
+    const auto arriving = [](Line l) {
+        return l == Line::Introduce || l == Line::Meet || l == Line::Welcome ||
+               l == Line::Join || l == Line::Wave;
+    };
+    while (at < e.script.size() &&
+           (arriving(e.script[at].line) ||
+            (e.script[at].line == Line::Leave && at > 0 && e.script[at-1].line == Line::Wave))) ++at;
+    if (choice != Choice::Wave) {
+        // The pending turns stay; there is simply more time and one more voice.
         hello.push_back({third, Line::Chat, -1, 2});
-        hello.push_back({-1, Line::None, -1, 1});
-        hello.push_back({host, Line::Chat, -1, 2});
-        hello.push_back({-1, Line::Decide, -1, 0});
+        e.span = std::max(e.span, e.age + 20);
+        e.until = std::max(e.until, e.age + 10);
+        bool carriesOn = false;
+        for (const Beat& beat : e.script)
+            carriesOn = carriesOn || beat.line == Line::Decide || beat.line == Line::Walk;
+        if (!carriesOn) e.script.push_back({-1, Line::Decide, -1, 0});
     }
-    e.script.insert(e.script.begin() + at, hello.begin(), hello.end());
+    e.script.insert(e.script.begin() + std::min(at, e.script.size()), hello.begin(), hello.end());
     return true;
 }
 
@@ -606,17 +663,22 @@ void Game::invite(int id, Point to) {
 void Game::crossings() {
     const int count = town_.size();
     const auto near = [this](int a, int b) {
-        return std::abs(actor(a).pos.x-actor(b).pos.x) + std::abs(actor(a).pos.y-actor(b).pos.y) == 1;
+        const int gap = std::abs(actor(a).pos.x-actor(b).pos.x) + std::abs(actor(a).pos.y-actor(b).pos.y);
+        return gap >= 1 && gap <= 2;
     };
     const auto free = [this](int id) {
-        return available(id) && !busy(id) && walkers_[id].rest == 0;
+        return id != held_ && available(id) && !busy(id) && walkers_[id].rest == 0;
     };
     for (auto& e : encounters_) {
         if (actor(e.members[0].id).inside != kNoObject) continue;
         for (int c=0; c<count; ++c) {
             if (!free(c) || actor(c).inside != kNoObject || !freeOutside(c,actor(c).pos)) continue;
-            for (const Member m : std::vector<Member>(e.members))
-                if (near(c,m.id)) { consider(e,c,actor(c).pos,false); break; }
+            for (const Member m : std::vector<Member>(e.members)) {
+                Point first, second;
+                if (!near(c,m.id) || !approach(c,m.id,actor(c).pos,first,second)) continue;
+                consider(e,c,first,false);
+                break;
+            }
         }
     }
     for (int a = 0; a < count; ++a) {
@@ -634,7 +696,11 @@ void Game::crossings() {
             if (!near(a,b) || !free(a) || !free(b) || memory(a,b).rest > 0) continue;
             if (town_.fighting(a,b) || town_.bond(a,b) == Bond::Enemies) continue;
             if (!freeOutside(a,x.pos) || !freeOutside(b,y.pos) || random(3) != 0) continue;
-            start(a,b,x.pos,y.pos,false);
+            Point first, second;
+            if (!approach(a,b,x.pos,first,second)) continue;
+            // Whoever did not start last time takes the initiative.
+            if (memory(a,b).leader == a) start(b,a,y.pos,first,false);
+            else start(a,b,first,y.pos,false);
         }
     }
 }
@@ -749,43 +815,58 @@ void Game::settleScript(Encounter& e) {
             if (e.members.size() < 2) { finish(e); return; }
         } else if (beat.line == Line::Decide) {
             e.script.erase(e.script.begin());
-            const int a = e.members[0].id, b = e.members[1].id;
-            const Bond bond = town_.bond(a,b);
-            int chance = bond >= Bond::BestFriends ? 80 : bond >= Bond::Friends ? 60 :
-                         bond == Bond::Acquaintances ? 30 : 10;
-            int energy = 0;
-            for (const Member& m : e.members) energy += town_.character(m.id).profile.personality.energy;
-            chance += energy / static_cast<int>(e.members.size()) >= 6 ? 10 : 0;
-            if (town_.fighting(a,b) || random(100) >= chance) {
+            if (e.age >= e.span) {
                 e.script.push_back({-1, Line::Farewell, -1, 0});
                 continue;
             }
-            // Take turns choosing where to go.
-            Memory& past = memory(a,b);
-            e.leader = past.leader == a ? b : a;
+            if (e.age < e.until || !e.outing || e.age + 16 >= e.span) {
+                takeTurn(e);
+                continue;
+            }
+            // Time for a stroll; somebody different leads each time.
+            const int size = static_cast<int>(e.members.size());
+            int at = 0;
+            Memory& past = memory(e.members[0].id, e.members[1].id);
+            for (int k=0; k<size; ++k) if (e.members[k].id == past.leader) at = k+1;
+            e.leader = e.members[at % size].id;
             if (!chooseStroll(e)) {
-                e.script.push_back({-1, Line::Farewell, -1, 0});
+                e.outing = false;
+                e.span = std::min(e.span, std::max(e.age + 6, pacing_.chatMax));
+                takeTurn(e);
                 continue;
             }
             past.leader = e.leader;
-            const int other = e.leader == a ? b : a;
+            const int other = e.members[(at+1) % size].id;
             const bool indoors = actor(e.leader).inside != kNoObject;
+            const int walk = indoors ? 6 : 20;
+            e.until = e.age + 4 + walk + pacing_.blockMin +
+                      random(pacing_.blockMax-pacing_.blockMin+1);
             e.script = {{e.leader, Line::Invite, other, 2}, {other, Line::Accept, e.leader, 2},
-                        {-1, Line::Walk, -1, indoors ? 6 : 14 + random(7)},
-                        {-1, Line::None, -1, 3}, {-1, Line::Farewell, -1, 0}};
+                        {-1, Line::Walk, -1, walk}, {-1, Line::None, -1, 2},
+                        {-1, Line::Decide, -1, 0}};
         } else if (beat.line == Line::Farewell) {
             e.script.erase(e.script.begin());
-            if (e.members.size() >= 3 && !e.parted && random(2) == 0) {
-                // One goes on their way; the other two stay a little longer.
-                const int going = e.members[random(static_cast<int>(e.members.size()))].id;
+            const int size = static_cast<int>(e.members.size());
+            if (size >= 3 && random(5) != 0) {
+                // The least attached goes first; the rest stay a while longer.
+                int going = -1, best = 0;
+                for (const Member& m : e.members) {
+                    int pull = random(60);
+                    for (const Member& o : e.members)
+                        if (o.id != m.id) pull += town_.friendship(m.id,o.id) / (size-1);
+                    if (going < 0 || pull < best) { going = m.id; best = pull; }
+                }
                 e.parted = true;
-                std::vector<int> stay;
-                for (const Member& m : e.members) if (m.id != going) stay.push_back(m.id);
+                e.span = e.until = e.age + 12 + random(12);
+                e.outing = false;
                 e.script = {{going, Line::Bye, -1, 2}, {going, Line::Leave, -1, 0},
-                            {stay[0], Line::Chat, -1, 2}, {stay[1], Line::Chat, -1, 2},
-                            {-1, Line::Farewell, -1, 0}};
+                            {-1, Line::None, -1, 1}, {-1, Line::Decide, -1, 0}};
             } else {
-                for (const Member& m : e.members) e.script.push_back({m.id, Line::Bye, -1, 2});
+                const int first = random(size);
+                for (int k=0; k<size; ++k) {
+                    if (k) e.script.push_back({-1, Line::None, -1, 1});
+                    e.script.push_back({e.members[(first+k)%size].id, Line::Bye, -1, 2});
+                }
             }
         } else {
             return;
@@ -799,16 +880,17 @@ void Game::encounterTick(Encounter& e) {
     const int room = actor(e.members[0].id).inside;
     for (const Member m : std::vector<Member>(e.members))
         if (!available(m.id) || actor(m.id).inside != room) removeMember(e, m.id);
-    if (e.members.size() < 2 || ++e.age > 120) { finish(e); return; }
+    if (e.members.size() < 2 || ++e.age > pacing_.outingMax + 60) { finish(e); return; }
     settleScript(e);
     if (e.script.empty()) return;
-    if (e.age == 1 && room == kNoObject) {
-        // Placed two tiles apart: one real step brings them together.
-        for (const Member& m : e.members) {
+    if (room == kNoObject && !e.walking()) {
+        // Noticed two tiles apart: one real step brings them together.
+        for (const Member m : std::vector<Member>(e.members)) {
             if (actor(m.id).pos == m.seat) continue;
-            if (!freeOutside(m.id,m.seat)) { finish(e); return; }
-            walkers_[m.id].actor.pos = m.seat;
+            if (freeOutside(m.id,m.seat)) walkers_[m.id].actor.pos = m.seat;
+            else removeMember(e, m.id);
         }
+        if (e.members.size() < 2) { finish(e); return; }
     }
     ++e.t;
     bool over = e.t >= e.script.front().ticks;
@@ -1050,7 +1132,7 @@ bool Game::answerBreakup(int a, int b, bool encourage) {
 
 std::string Game::save() const {
     Writer out;
-    out.put(13); // group encounters; held actors always save at their origin
+    out.put(14); // paced group encounters; held actors always save at their origin
     out.put(static_cast<long long>(rng_));
     out.put(ticks_);
     map_.save(out);
@@ -1076,6 +1158,7 @@ std::string Game::save() const {
         out.put(e.t); out.put(e.age); out.put(e.stuck); out.put(e.leader);
         out.put(e.goal.x); out.put(e.goal.y); out.put(e.dir.x); out.put(e.dir.y);
         out.put(static_cast<long long>(e.asked)); out.put(e.manual); out.put(e.parted);
+        out.put(e.span); out.put(e.until); out.put(e.last); out.put(e.outing);
         out.put(static_cast<int>(e.script.size()));
         for (const auto& b : e.script) {
             out.put(b.who); out.put(static_cast<int>(b.line)); out.put(b.about); out.put(b.ticks);
@@ -1084,7 +1167,7 @@ std::string Game::save() const {
     out.put(static_cast<int>(memory_.size()));
     for (const auto& m : memory_) { out.put(m.a); out.put(m.b); out.put(m.rest); out.put(m.leader); }
     for (const Walker& w : walkers_) out.put(w.rest);
-    out.put(13);
+    out.put(14);
     return out.data;
 }
 
@@ -1095,7 +1178,7 @@ bool Game::load(const std::string& data) {
     next.held_ = -1;
     next.encounters_.clear();
     next.memory_.clear();
-    const int version = static_cast<int>(in.get(6, 13));
+    const int version = static_cast<int>(in.get(6, 14));
     next.rng_ = static_cast<std::uint32_t>(in.get(1, 4294967295LL));
     next.ticks_ = static_cast<int>(in.get(0, kTicksPerHour));
     if (!next.map_.load(in) || !next.town_.load(in)) return false;
@@ -1144,7 +1227,7 @@ bool Game::load(const std::string& data) {
                     e.members.push_back(m);
                 }
                 e.t=static_cast<int>(in.get(0,60));
-                e.age=static_cast<int>(in.get(0,121));
+                e.age=static_cast<int>(in.get(0,100000));
                 e.stuck=static_cast<int>(in.get(0,100));
                 e.leader=static_cast<int>(in.get(0,people-1));
                 e.goal.x=static_cast<int>(in.get(0,kMaxWidth-1));
@@ -1154,6 +1237,15 @@ bool Game::load(const std::string& data) {
                 e.asked=static_cast<std::uint32_t>(in.get(0,(1<<kMaxCharacters)-1));
                 e.manual=in.get(0,1)!=0;
                 e.parted=in.get(0,1)!=0;
+                if (version>=14) {
+                    e.span=static_cast<int>(in.get(0,100000));
+                    e.until=static_cast<int>(in.get(0,100000));
+                    e.last=static_cast<int>(in.get(-1,people-1));
+                    e.outing=in.get(0,1)!=0;
+                } else {
+                    // A v13 script is complete: let it play out and say goodbye.
+                    e.span=e.until=e.age;
+                }
                 const int beats=static_cast<int>(in.get(1,32));
                 for (int k=0; k<beats; ++k) {
                     Beat b;

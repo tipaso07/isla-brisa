@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -370,7 +371,7 @@ static void roomEncounters() {
     CHECK(g.encounter(host)!=nullptr && g.encounter(guest)!=nullptr);
     const int before=g.town().friendship(host,guest);
     int changes=0, last=before;
-    for(int j=0;j<80; ++j) { // reload before every tick
+    for(int j=0;j<300; ++j) { // reload before every tick
         Game copy;
         CHECK(copy.load(g.save()) && copy.save()==g.save());
         g=copy; g.tick();
@@ -394,7 +395,7 @@ static void arrangedMeetings() {
         CHECK(g.encounter(0) && g.encounter(0)==g.encounter(1));
         const int start=g.map().xp();
         int k=0;
-        for(; k<80 && g.encounter(0); ++k) {
+        for(; k<300 && g.encounter(0); ++k) {
             g.tick();
             Game copy;
             CHECK(copy.load(g.save()) && copy.save()==g.save());
@@ -437,7 +438,9 @@ struct GameTestAccess {
         g.start(a, b, g.actor(a).pos, g.actor(b).pos, manual);
     }
     static bool join(Game& g, int third, Point seat, bool placed) {
+        g.walkers_[third].actor.pos = seat; // already walked up to them
         const bool done = g.consider(g.encounters_.front(), third, seat, placed);
+        g.hold(-1);
         return done;
     }
 };
@@ -459,7 +462,7 @@ static bool has(const Game& g, int id, Game::Line line) {
 }
 // Runs to the end, checking that steps are single, on land and survive a reload.
 static void playOut(Game& g) {
-    for (int k=0; k<150 && (g.encounter(0) || g.encounter(1)); ++k) {
+    for (int k=0; k<300 && (g.encounter(0) || g.encounter(1) || g.encounter(2)); ++k) {
         std::vector<Point> before;
         for (int i=0;i<3;++i) before.push_back(g.actor(i).pos);
         Game copy; // play on from a reload every time
@@ -482,6 +485,7 @@ static void thirdNeighbour() {
             Game g=gathering(seed);
             Access::know(g,0,1,40); Access::know(g,0,2,40); Access::know(g,1,2,40);
             Access::pair(g,0,1,placed);
+            g.hold(2); // no walking in before the case under test
             g.tick(); g.tick(); g.tick(); // somebody is speaking
             const auto said=g.encounter(0)->current();
             CHECK(Access::join(g,2,{11,13},placed));
@@ -495,6 +499,7 @@ static void thirdNeighbour() {
             Game g=gathering(seed);
             Access::know(g,0,1,40); Access::know(g,0,2,40);
             Access::pair(g,0,1,placed);
+            g.hold(2); // no walking in before the case under test
             const int xp=g.map().xp();
             CHECK(Access::join(g,2,{11,13},placed));
             if (has(g,2,Game::Line::Introduce)) {
@@ -507,6 +512,7 @@ static void thirdNeighbour() {
             Game g=gathering(seed);
             Access::know(g,0,1,40);
             Access::pair(g,0,1,placed);
+            g.hold(2); // no walking in before the case under test
             if (Access::join(g,2,{11,13},placed)) {
                 if (has(g,2,Game::Line::Wave)) {
                     ++waves;
@@ -521,6 +527,7 @@ static void thirdNeighbour() {
             Game g=gathering(seed);
             Access::know(g,0,1,40); Access::quarrel(g,0,2); Access::know(g,1,2,80);
             Access::pair(g,0,1,placed);
+            g.hold(2); // no walking in before the case under test
             CHECK(!Access::join(g,2,{11,13},placed) && !g.encounter(2));
         }
         { // in a hurry: greets and goes; privacy is respected
@@ -528,11 +535,13 @@ static void thirdNeighbour() {
             Access::know(g,0,1,40); Access::know(g,0,2,40); Access::know(g,1,2,40);
             Access::hungry(g,2);
             Access::pair(g,0,1,placed);
+            g.hold(2); // no walking in before the case under test
             CHECK(Access::join(g,2,{11,13},placed)==placed);
             CHECK(!has(g,2,Game::Line::Welcome));
             Game h=gathering(seed);
             Access::know(h,0,1,40); Access::sad(h,0);
             Access::pair(h,0,1,placed);
+            h.hold(2);
             CHECK(has(h,0,Game::Line::Worry) && has(h,0,Game::Line::Comfort));
             Access::join(h,2,{11,13},placed);
             CHECK(!has(h,2,Game::Line::Welcome) && !has(h,2,Game::Line::Introduce));
@@ -566,6 +575,135 @@ static void thirdNeighbour() {
     CHECK(joins>30 && intros>20 && waves>15 && invited>0 && walks>30 && early>10);
 }
 
+static int count(const Game::Encounter* e, Game::Line line) {
+    int n=0;
+    if (e) for (const auto& b : e->script) n += b.line==line;
+    return n;
+}
+
+// Third and fourth arrive mid-conversation: nothing pending is thrown away.
+static void continuity() {
+    int checked=0;
+    for (int seed=1; seed<=60; ++seed) {
+        Game g=gathering(seed);
+        g.addCharacter({"Sol"}); Access::place(g,3,{16,13});
+        for (int a=0;a<4;++a) for (int b=a+1;b<4;++b) Access::know(g,a,b,60);
+        Access::pair(g,0,1,false);
+        g.hold(3);
+        for (int k=0;k<9;++k) g.tick();
+        if (!g.encounter(0) || g.encounter(2)) continue;
+        const auto before=g.encounter(0)->script;
+        if (!Access::join(g,2,{11,13},false)) continue;
+        const auto after=g.encounter(0)->script;
+        std::size_t at=0;
+        for (const auto& b : before) {
+            while (at<after.size() && !(after[at].who==b.who && after[at].line==b.line)) ++at;
+            CHECK(at<after.size()); // every pending beat survives, in order
+            ++at;
+        }
+        if (!has(g,2,Game::Line::Wave) && Access::join(g,3,{8,13},false)) {
+            if (count(g.encounter(0),Game::Line::Wave)==0) {
+                CHECK(g.encounter(0)->members.size()==4);
+                ++checked;
+            }
+        }
+    }
+    CHECK(checked>20);
+}
+
+// Dropping someone next to a pair, lifting an outsider, or arriving mid-stroll.
+static void handsAndStrolls() {
+    int dropped=0, strolling=0;
+    for (int seed=1; seed<=80; ++seed) {
+        Game g=gathering(seed);
+        g.addCharacter({"Sol"}); Access::place(g,3,{16,13});
+        for (int a=0;a<4;++a) for (int b=a+1;b<4;++b) Access::know(g,a,b,90);
+        Access::pair(g,0,1,false);
+        g.tick(); g.tick(); g.tick();
+        if (!g.encounter(0) || g.encounter(2) || g.encounter(3)) continue;
+        CHECK(g.lift(3)); // somebody else entirely
+        CHECK(g.encounter(0) && g.encounter(0)->member(1));
+        g.drop(3,g.actor(3).pos,false);
+        if (g.lift(2) && g.drop(2,{11,13},true)) {
+            CHECK(g.encounter(0) && g.encounter(0)->member(1));
+            dropped += g.encounter(2) != nullptr;
+        }
+        Game h=gathering(seed);
+        for (int a=0;a<3;++a) for (int b=a+1;b<3;++b) Access::know(h,a,b,90);
+        h.hold(2);
+        Access::pair(h,0,1,false);
+        int k=0;
+        while (k++<120 && h.encounter(0) && !h.encounter(0)->walking()) h.tick();
+        if (!h.encounter(0) || !h.encounter(0)->walking()) continue;
+        h.hold(-1);
+        const Point beside{h.actor(0).pos.x, h.actor(0).pos.y+1};
+        if (!h.map().walkable(beside) || beside==h.actor(1).pos || h.encounter(2)) continue;
+        if (!Access::join(h,2,beside,false) || count(h.encounter(0),Game::Line::Wave)) continue;
+        CHECK(count(h.encounter(0),Game::Line::Walk)==1); // the stroll resumes
+        ++strolling;
+    }
+    std::printf("hands: dropped %d strolling %d\n", dropped, strolling);
+    CHECK(dropped>30 && strolling>20);
+}
+
+// Length follows trust; long ones stroll more than once and drift apart in turns.
+static void pacing() {
+    int chats=0, outings=0, legs2=0, staggered=0, shortest=1000, longest=0;
+    long close=0, distant=0;
+    for (int seed=1; seed<=80; ++seed) {
+        for (const int trust : {10, 90}) {
+            Game g=gathering(seed);
+            for (int a=0;a<3;++a) for (int b=a+1;b<3;++b) Access::know(g,a,b,trust);
+            g.hold(2);
+            Access::pair(g,0,1,false);
+            if (!has(g,0,Game::Line::Decide)) continue; // hungry: a quick hello
+            const bool outing=g.encounter(0)->outing;
+            const auto fell = [&g] { return g.town().fighting(0,1); };
+            int length=0, legs=0; bool walking=false;
+            while (g.encounter(0) && length<300) {
+                const bool now=g.encounter(0)->walking();
+                legs += now && !walking; walking=now;
+                g.tick(); ++length;
+            }
+            CHECK(length<300);
+            (trust>=90 ? close : distant) += length;
+            if (outing) { ++outings; legs2 += legs>=2; longest=std::max(longest,length); }
+            else { ++chats; if (!fell()) shortest=std::min(shortest,length); CHECK(legs==0); } // an argument ends it
+        }
+        Game g=gathering(seed);
+        for (int a=0;a<3;++a) for (int b=a+1;b<3;++b) Access::know(g,a,b,90);
+        Access::pair(g,0,1,false);
+        if (!Access::join(g,2,{11,13},false) || has(g,2,Game::Line::Wave)) continue;
+        // From three, one leaves and two carry on.
+        bool two=false; std::size_t most=3;
+        for (int k=0;k<300 && g.encounter(0);++k) {
+            g.tick();
+            if (g.encounter(0)) { most=std::max(most,g.encounter(0)->members.size()); two = two || g.encounter(0)->members.size()==2; }
+        }
+        staggered += two;
+    }
+    std::printf("pacing: chats %d outings %d twice %d shortest %d longest %d close %ld distant %ld staggered %d\n",
+                chats,outings,legs2,shortest,longest,close,distant,staggered);
+    CHECK(shortest>=18 && longest<=Game::Pacing{}.outingMax+60 && legs2>20 && close>distant && staggered>10);
+}
+
+// Nobody touches anything: they still find each other.
+static void onTheirOwn() {
+    int met=0, grouped=0; long busyTicks=0, total=0;
+    for (int seed=1; seed<=20; ++seed) {
+        Game g(seed);
+        for (const char* name : {"Ana","Leo","Mara","Sol"}) g.addCharacter({name});
+        for (int k=0;k<2000;++k) {
+            g.tick();
+            const auto* e=g.encounter(0);
+            for (int i=0;i<4;++i) { busyTicks += g.encounter(i)!=nullptr; ++total; }
+            if (e) { ++met; grouped += e->members.size()>2; }
+        }
+    }
+    std::printf("alone: met %d grouped %d busy %ld%%\n", met, grouped, busyTicks*100/total);
+    CHECK(met>500 && grouped>0 && busyTicks*100/total<60);
+}
+
 // A one tile corridor: they cannot walk side by side nor cross the water.
 static void narrowPath() {
     int walked=0;
@@ -581,7 +719,7 @@ static void narrowPath() {
         Access::place(g,0,{9,13}); Access::place(g,1,{10,13});
         Access::pair(g,0,1,false);
         bool stroll=false;
-        for (int k=0;k<100 && g.encounter(0);++k) {
+        for (int k=0;k<300 && g.encounter(0);++k) {
             stroll = stroll || g.encounter(0)->walking();
             const Point a=g.actor(0).pos, b=g.actor(1).pos;
             g.tick();
@@ -688,6 +826,10 @@ int main() {
     arrangedMeetings();
     thirdNeighbour();
     narrowPath();
+    continuity();
+    handsAndStrolls();
+    pacing();
+    onTheirOwn();
     roomEncounters();
     firstBite();
     unobservedVisits();
