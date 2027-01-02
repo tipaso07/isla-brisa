@@ -1317,3 +1317,19 @@ test('el vecino sigue alzado hasta soltarlo aunque otros conversen cerca',()=>{
   g.event('up',g.x,g.y);
   assert.equal(g.run('!lift'),true);
 });
+
+for (const zoomed of [1,2,3]) test(`con zoom ${zoomed}, el vecino alzado se pinta a la escala del mapa aunque haya textos y avisos`,()=>{
+  const g=lifting();
+  g.event('down',g.x,g.y);g.frame(1200);
+  g.people[1].encounter=chatting([],1,6);
+  g.run(`refresh(true);
+    zoom=${zoomed};
+    var scale=0, painted=[];
+    canvas.getContext('2d').setTransform=a=>{scale=a};
+    var plain=sprite;
+    sprite=(p,...rest)=>{ if(p===state.people[0]) painted.push(scale); return plain(p,...rest); };
+    var seen=drawSpeech;
+    drawSpeech=s=>{ speeches.push({text:'¡Hola!',x:100,top:100,bottom:130}); return seen(s); };`);
+  g.run('draw()');
+  assert.equal(g.run('painted.join()'),String(zoomed));
+});

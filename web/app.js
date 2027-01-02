@@ -2228,9 +2228,13 @@ function scrollCarry(a) {
   for (const [k,limit] of [['x',WIDTH],['y',HEIGHT]])
     cam[k] += Math.max(-56,Math.min(56,edge(a.p[k],limit)))*dt/(4200*zoom);
 }
+// The hand is its own layer, painted after the words and badges. Those leave
+// the canvas in screen scale, so it always sets the camera scale itself.
 function paintCarry() {
   const a=lift;
   if (!a) return;
+  ctx.setTransform(scaleAt(),0,0,scaleAt(),0,0);
+  ctx.imageSmoothingEnabled=false;
   if (!a.up) {
     const elapsed=performance.now()-a.at;
     const b=pressedBody(a);
